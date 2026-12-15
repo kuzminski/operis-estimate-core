@@ -22,15 +22,17 @@ W jednej sesji przygotuj:
 3. Decyzję, czy zewnętrzne demo ma pozostać wyłącznie syntetyczne. Nie przekazuj rzeczywistych cenników ani kosztorysów, dopóki prawa do ich użycia i przechowywania nie są potwierdzone.
 4. Dostęp do licencjonowanego stanowiska NORMa STANDARD, numer wersji oraz osobną kopię/testowy kosztorys do ręcznej próby importu.
 
-Poświadczeń nie wklejaj do repozytorium, plików `.env`, poleceń zapisanych w historii ani czatu. Narzędzia są teraz niedostępne lokalnie: `gcloud`, `psql`, `pg_dump`, `pg_restore` i Docker nie występują w `PATH`.
+Poświadczeń nie wklejaj do repozytorium, plików `.env`, poleceń zapisanych w historii ani czatu. Na lokalnym Windowsie `gcloud`, `psql`, `pg_dump`, `pg_restore` i Docker nie występują w `PATH`; dostępny jest Cloud Shell opisany niżej.
 
 ## Najkrótsza konfiguracja Neon i Cloud Run
 
 ### Narzędzia
 
-Najprostsza droga bez lokalnej instalacji to [Google Cloud Shell](https://shell.cloud.google.com): `gcloud` i Docker są tam dostępne od razu, a sesja używa zalogowanego konta Google. Prywatne repozytorium sklonuj po skonfigurowaniu dostępu GitHub albo pobierz prywatny ZIP z GitHub i wgraj go przez Cloud Shell. Jeśli w Shellu brakuje narzędzi PostgreSQL, na Debian/Ubuntu zainstaluj `postgresql-client`.
+Najprostsza droga bez lokalnej instalacji to [Google Cloud Shell](https://shell.cloud.google.com): `gcloud` i Docker są tam dostępne od razu, a sesja używa zalogowanego konta Google. Prywatne repozytorium sklonuj po skonfigurowaniu dostępu GitHub albo pobierz prywatny ZIP z GitHub i wgraj go przez Cloud Shell. W użytej sesji konto `gcloud` jest aktywne, ale projekt nie jest wybrany; widocznych jest kilka projektów, więc wybór należy do właściciela. `psql`, `pg_dump` i `pg_restore` już są dostępne jako PostgreSQL CLI **16.16**. Jeśli projekt Neon używa serwera o wyższej głównej wersji, przed kopią/odtworzeniem dobierz klienta tej samej lub nowszej wersji.
 
 Alternatywa na Windows: użyj podpisanego [instalatora Google Cloud CLI dla bieżącego użytkownika](https://docs.cloud.google.com/sdk/docs/install-sdk), uruchom `gcloud init` i zainstaluj PostgreSQL Command Line Tools (zawiera `psql`, `pg_dump`, `pg_restore`). To wygodne, gdy wdrożenie ma korzystać z istniejącego lokalnego checkoutu.
+
+W tej sesji nie znaleziono zmiennych `DATABASE_URL` ani `NEON_DIRECT_URL`. Do rzeczywistych testów właściciel musi wskazać docelowy projekt GCP oraz ustawić połączenia Neon w Cloud Shell lub Secret Manager. Wartości connection stringów pozostają poza czatem.
 
 ### Baza i konta
 
@@ -120,7 +122,7 @@ pg_dump --format=custom --no-owner --no-acl --dbname "$NEON_DIRECT_URL" --file "
 pg_restore --exit-on-error --no-owner --no-acl --dbname "$NEON_RESTORE_URL" "$BACKUP_FILE"
 ```
 
-Po przywróceniu otwórz kosztorys w aplikacji skonfigurowanej z `NEON_RESTORE_URL`, sprawdź rewizję i XLSX oraz potwierdź odmowę drugiego konta. Nie odtwarzaj na produkcyjnej gałęzi. Nie uruchomiono tej próby: nie ma poświadczeń, bazy ani narzędzi CLI.
+Po przywróceniu otwórz kosztorys w aplikacji skonfigurowanej z `NEON_RESTORE_URL`, sprawdź rewizję i XLSX oraz potwierdź odmowę drugiego konta. Nie odtwarzaj na produkcyjnej gałęzi. Nie uruchomiono tej próby: narzędzia CLI są dostępne, ale brakuje URL/poświadczeń Neon i wybranego projektu GCP.
 
 ## Krótki odbiór ręczny w NORMa STANDARD
 
