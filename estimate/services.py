@@ -239,14 +239,19 @@ def _apply_price_choice(item, price_entry_id, user):
             dataset__kind=SourceDataset.Kind.PRICES,
             dataset__is_active=True,
             dataset__allows_price_assignment=True,
-            code=reference["code"],
-            edition=reference.get("edition", ""),
-            unit=reference["unit"],
             currency="PLN",
             convention=PriceEntry.Convention.NET_FULL_WORK,
         )
     except (ValueError, KeyError, PriceEntry.DoesNotExist) as exc:
         raise ValueError("Wybrana cena nie należy do dozwolonego, zgodnego źródła.") from exc
+    from estimate.domain import normalize_code, normalize_unit
+
+    if (
+        normalize_code(entry.code) != normalize_code(reference.get("code", ""))
+        or normalize_code(entry.edition) != normalize_code(reference.get("edition", ""))
+        or normalize_unit(entry.unit) != normalize_unit(reference.get("unit", ""))
+    ):
+        raise ValueError("Wybrana cena nie należy do dozwolonego, zgodnego źródła.")
     today = timezone.localdate()
     if (entry.valid_from and entry.valid_from > today) or (entry.valid_until and entry.valid_until < today):
         raise ValueError("Wybrana cena jest poza okresem obowiązywania.")

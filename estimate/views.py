@@ -8,7 +8,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from estimate.domain import DomainError, price_summary
+from estimate.domain import DomainError, normalize_code, normalize_unit, price_summary
 from estimate.files import ExportError, export_filename, make_norma_candidate_csv, make_xlsx
 from estimate.forms import CorrectionForm, EstimateUploadForm
 from estimate.models import Estimate, EstimateRevision, PriceEntry, SourceDataset
@@ -64,24 +64,35 @@ def _revision_for_request(request, estimate):
     return estimate.revisions.filter(number=revision_number).first()
 
 
-def _price_options_for_item(user, item):
-    reference = item.get("reference") or {}
-    if not reference.get("id"):
-        return []
-    return list(PriceEntry.objects.filter(
+def _price_options_for_items(user, items):
+    wanted = {
+        (
+            normalize_code((item.get("reference") or {}).get("code", "")),
+            normalize_code((item.get("reference") or {}).get("edition", "")),
+            normalize_unit((item.get("reference") or {}).get("unit", item.get("unit", ""))),
+        )
+        for item in items
+        if (item.get("reference") or {}).get("id")
+    }
+    if not wanted:
+        return {}
+    options = {key: [] for key in wanted}
+    entries = PriceEntry.objects.filter(
         dataset__owner=user,
         dataset__kind="prices",
         dataset__is_active=True,
         dataset__allows_price_assignment=True,
-        code=reference.get("code", ""),
-        edition=reference.get("edition", ""),
-        unit=reference.get("unit", item.get("unit", "")),
         currency="PLN",
         convention=PriceEntry.Convention.NET_FULL_WORK,
     ).filter(
         models.Q(valid_from__isnull=True) | models.Q(valid_from__lte=timezone.localdate()),
         models.Q(valid_until__isnull=True) | models.Q(valid_until__gte=timezone.localdate()),
-    ).select_related("dataset").order_by("dataset__name", "amount"))
+    ).select_related("dataset").order_by("dataset__name", "amount")
+    for price in entries:
+        key = (normalize_code(price.code), normalize_code(price.edition), normalize_unit(price.unit))
+        if key in options:
+            options[key].append(price)
+    return options
 
 
 @login_required
@@ -94,12 +105,19 @@ def estimate_detail(request, estimate_id):
     if not revision:
         return redirect("estimate-list")
     is_current = revision.pk == estimate.current_revision_id
+    price_options = _price_options_for_items(request.user, revision.items)
     rows = []
     for item in revision.items:
         display_item = dict(item)
         display_item.setdefault("previous_basis_code", "")
         display_item.setdefault("previous_basis_edition", "")
-        rows.append({"item": display_item, "price_options": _price_options_for_item(request.user, item)})
+        reference = item.get("reference") or {}
+        key = (
+            normalize_code(reference.get("code", "")),
+            normalize_code(reference.get("edition", "")),
+            normalize_unit(reference.get("unit", item.get("unit", ""))),
+        )
+        rows.append({"item": display_item, "price_options": price_options.get(key, [])})
     return render(request, "estimate/detail.html", {
         "estimate": estimate,
         "revision": revision,

@@ -9,6 +9,10 @@ Minimalna aplikacja przeglądarkowa Django dla dwóch kont operatora. Serwer odc
 - Gemini, OCR, lokalne modele, osobny worker, publiczna rejestracja i panel administratora nie są używane.
 - Wdrożenie i odtworzenie w Google Cloud pozostają oczekujące na zatwierdzony projekt, bazę i procedurę kopii.
 
+## Zestaw demonstracyjny
+
+Minimalne syntetyczne dane, konfiguracja Neon/Cloud Run i ręczna lista odbioru w NORMie opisane są w [docs/FINALIZACJA_DEMO.md](docs/FINALIZACJA_DEMO.md). Dane w `demo/` są fikcyjne i przeznaczone wyłącznie do próby aplikacji.
+
 ## Lokalny start
 
 Wymagany jest Python 3.14. Utwórz prywatne środowisko w katalogu projektu, ustaw `DJANGO_SECRET_KEY` oraz `DEBUG=true` w bieżącym terminalu i zainstaluj przypięte zależności.

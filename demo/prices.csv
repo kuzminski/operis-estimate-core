@@ -1,0 +1,4 @@
+code,edition,amount,unit,currency,convention,region,evidence_locator
+SYN-KNR-01,DEMO-2026,120.00,m,PLN,PLN_NET_FULL_WORK,DEMO,demo/prices.csv:2 synthetic
+SYN-KNR-02,DEMO-2026,85.00,szt,PLN,PLN_NET_FULL_WORK,DEMO,demo/prices.csv:3 synthetic
+SYN-KNR-03,DEMO-2026,700.00,szt,PLN,PLN_NET_FULL_WORK,DEMO,demo/prices.csv:4 synthetic

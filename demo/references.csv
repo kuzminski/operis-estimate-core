@@ -1,0 +1,4 @@
+code,edition,description,unit,scope,material,dimensions,technology,locator
+SYN-KNR-01,DEMO-2026,Rurociąg demonstracyjny A,m,synthetic,synthetic,DN-demo,synthetic,demo/references.csv:2
+SYN-KNR-02,DEMO-2026,Montaż demonstracyjny B,szt,synthetic,synthetic,synthetic,synthetic,demo/references.csv:3
+SYN-KNR-03,DEMO-2026,Armatura demonstracyjna C,szt,synthetic,synthetic,synthetic,synthetic,demo/references.csv:4

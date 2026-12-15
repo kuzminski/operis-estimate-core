@@ -6,6 +6,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.urls import reverse
 
+from estimate.domain import match_item
 from estimate.models import Estimate, EstimateRevision, PriceEntry, ReferenceEntry, SourceDataset
 
 
@@ -88,11 +89,26 @@ class EstimateWebTests(TestCase):
         ReferenceEntry.objects.create(
             dataset=reference_set, code="KNR 2-02 0105", edition="2024", description="Rurociąg", unit="m"
         )
-        price = PriceEntry.objects.create(
-            dataset=price_set, code="KNR 2-02 0105", edition="2024", amount="120.0000", unit="m",
-            currency="PLN", convention=PriceEntry.Convention.NET_FULL_WORK, evidence_locator="test evidence",
+        north_price = PriceEntry.objects.create(
+            dataset=price_set, code="knr 2-02   0105", edition="2024", amount="120.0000", unit="M",
+            currency="PLN", convention=PriceEntry.Convention.NET_FULL_WORK, region="North",
+            evidence_locator="test evidence north",
         )
+        PriceEntry.objects.create(
+            dataset=price_set, code="knr 2-02   0105", edition="2024", amount="121.0000", unit="M",
+            currency="PLN", convention=PriceEntry.Convention.NET_FULL_WORK, region="South",
+            evidence_locator="test evidence south",
+        )
+        self.revision.items = [match_item({
+            "id": "one", "locator": "wiersz 2", "description": "Rurociąg", "unit": "m",
+            "quantity": "2", "basis_code": "KNR 2-02 0105", "basis_edition": "2024",
+        }, [ReferenceEntry.objects.get(dataset=reference_set)], list(PriceEntry.objects.filter(dataset=price_set)))]
+        self.revision.save(update_fields=("items",))
         self.client.login(username="operator1", password="test-password-long")
+        detail = self.client.get(reverse("estimate-detail", args=(self.estimate.pk,)))
+        self.assertContains(detail, str(north_price.pk))
+        self.assertContains(detail, "test evidence north")
+        self.assertContains(detail, "test evidence south")
 
         response = self.client.post(reverse("estimate-correct", args=(self.estimate.pk,)), {
             "item_id": "one",
@@ -103,13 +119,13 @@ class EstimateWebTests(TestCase):
             "basis_code": "KNR 2-02 0105",
             "basis_edition": "2024",
             "reason": "Dobór z dozwolonego źródła",
-            "price_entry_id": str(price.pk),
+            "price_entry_id": str(north_price.pk),
         })
 
         self.assertEqual(response.status_code, 302)
         self.estimate.refresh_from_db()
         item = self.estimate.current_revision.items[0]
-        self.assertEqual(item["price"]["evidence_locator"], "test evidence")
+        self.assertEqual(item["price"]["evidence_locator"], "test evidence north")
         self.assertEqual(item["line_total"], "240.00")
 
     def test_csrf_is_required_for_corrections(self):
