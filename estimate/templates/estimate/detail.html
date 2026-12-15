@@ -1,0 +1,77 @@
+{% extends "estimate/base.html" %}
+{% block title %}{{ estimate.title }} · OPERIS Estimate Core{% endblock %}
+{% block content %}
+  <div class="actions">
+    <h1 style="margin-right:auto">{{ estimate.title }}</h1>
+    <a class="button secondary" href="{% url 'estimate-list' %}">Lista kosztorysów</a>
+    <a class="button secondary" href="{% url 'export-control-xlsx' estimate.id %}">Pobierz XLSX kontroli</a>
+    <a class="button" href="{% url 'export-norma-candidate' estimate.id %}">Pobierz CSV PROBA</a>
+  </div>
+  <section class="panel">
+    <div class="actions">
+      <span>Rewizja {{ revision.number }}</span>
+      <span>{{ summary.priced_count }} z {{ summary.item_count }} pozycji z ceną</span>
+      <strong>Suma dostępnych cen PLN netto: {% if summary.total %}{{ summary.total }}{% else %}brak danych{% endif %}</strong>
+      {% if not is_current %}<span class="notice">Widok historyczny. Korekta jest dostępna tylko dla bieżącej rewizji.</span>{% endif %}
+    </div>
+    <p>Plik źródłowy: {{ revision.original_filename }} · SHA-256 <code>{{ revision.input_sha256 }}</code></p>
+    {% if not has_reference_sources %}
+      <p class="notice">Brak załadowanych dozwolonych źródeł podstaw. Dopasowanie i wycena wymagają rzeczywistych danych z potwierdzonym prawem użycia.</p>
+    {% endif %}
+    {% for issue in revision.coverage_issues %}<p class="notice">Niepewne pokrycie: {{ issue }}</p>{% endfor %}
+  </section>
+
+  {% if revisions|length > 1 %}
+    <section class="panel">
+      <strong>Historia</strong>
+      {% for entry in revisions %}
+        <a href="?revision={{ entry.number }}">r{{ entry.number }}</a>{% if not forloop.last %} · {% endif %}
+      {% endfor %}
+    </section>
+  {% endif %}
+
+  {% for row in rows %}
+    {% with item=row.item %}
+      <details class="row-card" open>
+        <summary>{{ item.locator }} · {{ item.description|default:"Pozycja bez opisu" }} · {{ item.match_status }}</summary>
+        <div class="grid" style="margin-top:.8rem">
+          <div><strong>Ilość</strong><br>{{ item.quantity|default:"—" }} {{ item.unit }}</div>
+          <div><strong>Podstawa</strong><br>{% if item.reference %}{{ item.reference.code }} · {{ item.reference.edition }}{% else %}{{ item.basis_code|default:"brak" }}{% endif %}</div>
+          <div><strong>Cena</strong><br>{% if item.price %}{{ item.price.amount }} PLN / {{ item.price.unit }}{% else %}brak{% endif %}</div>
+          <div><strong>Wartość wiersza</strong><br>{{ item.line_total|default:"—" }} PLN</div>
+        </div>
+        {% if item.exception %}<p class="notice">{{ item.exception }}</p>{% endif %}
+        {% if item.reference %}<p class="muted">Źródło podstawy: {{ item.reference.source_name }}, {{ item.reference.dataset }} {{ item.reference.dataset_version }}, {{ item.reference.source_locator }} · licencja: {{ item.reference.license_basis }}{% if item.reference.material %} · materiał {{ item.reference.material }}{% endif %}{% if item.reference.dimensions %} · wymiar {{ item.reference.dimensions }}{% endif %}{% if item.reference.technology %} · technologia {{ item.reference.technology }}{% endif %}{% if item.reference.scope %} · zakres {{ item.reference.scope }}{% endif %}</p>{% endif %}
+        {% if item.price %}<p class="muted">Źródło ceny: {{ item.price.source_name }}, {{ item.price.dataset }} {{ item.price.dataset_version }}, {{ item.price.evidence_locator }} · {{ item.price.region|default:"region niepodany" }} · okres {{ item.price.valid_from|default:"bez początku" }}–{{ item.price.valid_until|default:"bez końca" }} · {{ item.price.convention }} · licencja: {{ item.price.license_basis }}</p>{% endif %}
+        {% if item.suggestions %}
+          <p><strong>Sugestie wymagające potwierdzenia</strong></p>
+          <ul>{% for suggestion in item.suggestions %}<li>{{ suggestion.code }} · {{ suggestion.edition }} · {{ suggestion.unit }} · {{ suggestion.score }}% · {{ suggestion.description }}{% if suggestion.material %} · materiał {{ suggestion.material }}{% endif %}{% if suggestion.dimensions %} · wymiar {{ suggestion.dimensions }}{% endif %}{% if suggestion.technology %} · technologia {{ suggestion.technology }}{% endif %}{% if suggestion.scope %} · zakres {{ suggestion.scope }}{% endif %}</li>{% endfor %}</ul>
+        {% endif %}
+        {% if is_current %}
+          <form method="post" action="{% url 'estimate-correct' estimate.id %}">
+            {% csrf_token %}
+            <input type="hidden" name="item_id" value="{{ item.id }}">
+            <input type="hidden" name="expected_revision" value="{{ revision.number }}">
+            <div class="grid">
+              <div><label>Opis</label><input type="text" name="description" value="{{ item.description }}" maxlength="1000" required></div>
+              <div><label>Ilość</label><input type="text" name="quantity" value="{{ item.quantity }}" maxlength="100" required></div>
+              <div><label>Jednostka</label><input type="text" name="unit" value="{{ item.unit }}" maxlength="80" required></div>
+              <div><label>Kod podstawy</label><input type="text" name="basis_code" value="{{ item.basis_code|default:item.previous_basis_code }}" maxlength="120"></div>
+              <div><label>Wydanie</label><input type="text" name="basis_edition" value="{{ item.basis_edition|default:item.previous_basis_edition }}" maxlength="100"></div>
+              <div>
+                <label>Cena ze źródła</label>
+                <select name="price_entry_id">
+                  <option value="">Bez zmiany</option>
+                  <option value="remove">Usuń przypisaną cenę</option>
+                  {% for price in row.price_options %}<option value="{{ price.id }}">{{ price.amount }} PLN/{{ price.unit }} · {{ price.region|default:"region niepodany" }} · {{ price.valid_from|default:"bez początku" }}–{{ price.valid_until|default:"bez końca" }} · {{ price.dataset.name }} {{ price.dataset.version }} · {{ price.evidence_locator }}</option>{% endfor %}
+                </select>
+              </div>
+              <div><label>Powód korekty</label><input type="text" name="reason" maxlength="500" required></div>
+            </div>
+            <p><button type="submit">Zapisz nową rewizję</button></p>
+          </form>
+        {% endif %}
+      </details>
+    {% endwith %}
+  {% endfor %}
+{% endblock %}

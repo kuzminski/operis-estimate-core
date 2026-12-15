@@ -1,0 +1,21 @@
+{% extends "estimate/base.html" %}
+{% block title %}Nowy kosztorys · OPERIS Estimate Core{% endblock %}
+{% block content %}
+  <h1>Wczytaj przedmiar</h1>
+  <section class="panel" style="max-width: 720px">
+    <p>Obsługiwane pliki to tekstowy PDF, XLSX i tabelaryczny CSV. Limit wynosi 20 MiB. Plik jest przetwarzany tymczasowo i usuwany po zakończeniu.</p>
+    <p class="muted">Skan PDF lub nieznany układ tabeli wymaga sprawdzonej i poprawionej tabeli XLSX.</p>
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      {{ form.idempotency_token }}
+      {% if form.non_field_errors %}<div class="notice error">{{ form.non_field_errors }}</div>{% endif %}
+      <label for="id_title">Nazwa kosztorysu</label>
+      {{ form.title }}
+      {% if form.title.errors %}<div class="field-errors">{{ form.title.errors }}</div>{% endif %}
+      <label for="id_source_file">Przedmiar</label>
+      {{ form.source_file }}
+      {% if form.source_file.errors %}<div class="field-errors">{{ form.source_file.errors }}</div>{% endif %}
+      <p><button type="submit">Odczytaj i zapisz</button></p>
+    </form>
+  </section>
+{% endblock %}

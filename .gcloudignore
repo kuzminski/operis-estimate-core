@@ -1,0 +1,14 @@
+.git/
+.venv/
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.pdf
+*.xlsx
+*.csv
+.env
+cloudrun-demo.env.yaml
+private_data/
+uploads/
+tests/
+docs/

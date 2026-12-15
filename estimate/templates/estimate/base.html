@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}OPERIS Estimate Core{% endblock %}</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #172432; background: #f3f5f7; }
+    body { margin: 0; }
+    header { background: #17324d; color: white; padding: 1rem max(1rem, calc((100% - 1200px) / 2)); display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
+    header a { color: white; }
+    main { max-width: 1200px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.7rem; margin-top: 0; }
+    h2 { font-size: 1.2rem; }
+    a { color: #135a89; }
+    .panel, .notice, .row-card { background: white; border: 1px solid #d5dce2; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+    .notice { border-left: 5px solid #d09021; }
+    .error { border-left-color: #b83333; color: #7e1717; }
+    .success { border-left-color: #26804d; }
+    .muted { color: #5e6b76; }
+    .actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+    button, .button { border: 0; border-radius: 5px; background: #135a89; color: white; font: inherit; padding: .6rem .9rem; cursor: pointer; text-decoration: none; }
+    button.secondary, .button.secondary { background: #e6edf2; color: #17324d; }
+    label { display: block; font-weight: 600; margin: .7rem 0 .25rem; }
+    input, select, textarea { box-sizing: border-box; max-width: 100%; padding: .45rem; border: 1px solid #aeb9c3; border-radius: 4px; font: inherit; }
+    input[type=text], input[type=file], textarea { width: 100%; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .7rem; }
+    .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; background: white; }
+    th, td { border-bottom: 1px solid #d5dce2; padding: .55rem; text-align: left; vertical-align: top; }
+    th { background: #e8edf1; }
+    .row-card { overflow-x: auto; }
+    .row-card summary { cursor: pointer; font-weight: 700; }
+    .field-errors, .messages { color: #8d1717; }
+    code { overflow-wrap: anywhere; }
+    @media (max-width: 640px) { main { margin: 1rem auto; } header { padding: .8rem 1rem; } }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="{% url 'estimate-list' %}"><strong>OPERIS Estimate Core</strong></a>
+    {% if request.user.is_authenticated %}
+      <span>{{ request.user.get_username }} · <form method="post" action="{% url 'logout' %}" style="display:inline">{% csrf_token %}<button class="secondary" type="submit">Wyloguj</button></form></span>
+    {% endif %}
+  </header>
+  <main>
+    {% if messages %}
+      <div class="messages">
+        {% for message in messages %}<div class="notice {% if message.tags == 'error' %}error{% endif %}">{{ message }}</div>{% endfor %}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

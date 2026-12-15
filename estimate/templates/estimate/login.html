@@ -1,0 +1,17 @@
+{% extends "estimate/base.html" %}
+{% block title %}Logowanie · OPERIS Estimate Core{% endblock %}
+{% block content %}
+  <section class="panel" style="max-width: 430px; margin: 3rem auto">
+    <h1>Logowanie</h1>
+    <form method="post">
+      {% csrf_token %}
+      {% if form.errors %}<p class="notice error">Nieprawidłowa nazwa konta lub hasło.</p>{% endif %}
+      <label for="id_username">Nazwa konta</label>
+      <input id="id_username" name="username" type="text" autocomplete="username" required autofocus>
+      <label for="id_password">Hasło</label>
+      <input id="id_password" name="password" type="password" autocomplete="current-password" required>
+      <input type="hidden" name="next" value="{{ next }}">
+      <p><button type="submit">Zaloguj</button></p>
+    </form>
+  </section>
+{% endblock %}

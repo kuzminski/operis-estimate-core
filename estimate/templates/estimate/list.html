@@ -1,0 +1,27 @@
+{% extends "estimate/base.html" %}
+{% block title %}Kosztorysy · OPERIS Estimate Core{% endblock %}
+{% block content %}
+  <div class="actions">
+    <h1 style="margin-right:auto">Kosztorysy</h1>
+    <a class="button" href="{% url 'estimate-create' %}">Wczytaj przedmiar</a>
+  </div>
+  {% if estimates %}
+    <div class="panel table-wrap">
+      <table>
+        <thead><tr><th>Nazwa</th><th>Rewizja</th><th>Pozycje</th><th>Ostatnia zmiana</th></tr></thead>
+        <tbody>
+          {% for estimate in estimates %}
+            <tr>
+              <td><a href="{% url 'estimate-detail' estimate.id %}">{{ estimate.title }}</a></td>
+              <td>{% if estimate.current_revision %}{{ estimate.current_revision.number }}{% else %}—{% endif %}</td>
+              <td>{% if estimate.current_revision %}{{ estimate.current_revision.items|length }}{% else %}—{% endif %}</td>
+              <td>{{ estimate.updated_at|date:"Y-m-d H:i" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <section class="panel"><p>Nie ma jeszcze kosztorysów. Wczytaj przedmiar, aby rozpocząć.</p></section>
+  {% endif %}
+{% endblock %}
