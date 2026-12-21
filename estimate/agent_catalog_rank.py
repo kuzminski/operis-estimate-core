@@ -87,15 +87,20 @@ def propose_decisions(review, author="OPERIS catalog-first agent"):
                     reason="Unique source-declared catalog basis; native RMS restoration required"
         else:
             exact=[x for x in valid if x.get("exact_description")]
-            if len(exact)==1 and exact[0].get("draft_eligible"):
+            if len(exact)==1 and (exact[0].get("draft_eligible") or exact[0].get("inferred_basis_review_eligible")):
                 selected=exact[0];reason="Unique exact description and compatible native unit; draft pending Norma"
             elif not exact and valid:
                 ordered=sorted(valid,key=lambda x:(-x.get("rank_score",0),x["id"]))
                 c=ordered[0]; runner=ordered[1].get("rank_score",0) if len(ordered)>1 else 0
-                if c.get("draft_eligible") and c.get("rank_score",0)>=0.86 and c["rank_score"]-runner>=0.15:
+                if (c.get("draft_eligible") or c.get("inferred_basis_review_eligible")) and c.get("rank_score",0)>=0.86 and c["rank_score"]-runner>=0.15:
                     selected=c;reason="Strong separated lexical match; engineering and native RMS review required"
         if selected:
+            if not selected.get("draft_eligible") and selected.get("inferred_basis_review_eligible") and not row.get("basis_code"):
+                action="native_review"
+                reason+="; native variant unresolved, no norms asserted"
             choices[row["id"]]=dict(action=action,candidate_id=selected["id"],reason=reason)
+            if action=="native_review":
+                choices[row["id"]]["confirm_native_review"]=True
         else:
             choice=dict(action="defer",reason="No unique safe automatic selection; inspect candidates/native variant")
             if candidates:
