@@ -67,3 +67,6 @@ Bind a new copy, without rebuilding the catalog:
 Then use suggest/export as described above. Binding never grants rights;
 it records an independently verified scope. No automatic transfer to any
 cloud agent or public hosting.
+
+## Agent-operated PDF draft
+See [AGENT_PDF_DRAFT.md](AGENT_PDF_DRAFT.md) for a separate, mixed draft workflow that preserves unresolved rows without inventing bases. The strict export described above remains available.
