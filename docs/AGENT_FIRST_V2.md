@@ -46,3 +46,24 @@ No automatic pricing, no KSTX, no browser automation, no deployment in this phas
 - Add a minimal web workflow over the same service only after headless acceptance.
 - A cloud agent needs private authorized runtime data, not a cloud-hosted Norma;
   no public deployment or vendor database distribution is authorized by this commit.
+
+## Prepared diagnostic index (2026-12-21)
+A separate, unbound diagnostic index was constructed from the two owner-provided
+SQLite snapshots, using the current query and qualification rules. It contains
+215,960 catalog rows and an equal number of FTS records. The SQLite quick_check
+passed. There are 50,385 CATALOG_REVIEW records (50,382 distinct normalized codes),
+80,682 NATIVE_VARIANT_REQUIRED, 82,195 UNSUPPORTED_BASIS_OR_UNIT,
+2,602 AMBIGUOUS_BASIS and 96 WITHDRAWN_REVIEW. All statuses remain searchable;
+only CATALOG_REVIEW passes the current status precondition for ATH export.
+The three previously tested native Norma bases are currently variant-blocked;
+their success does not prove that all positions with questions/interpolation
+can be exported safely. Keep this limitation explicit.
+The prepared index contains catalog text, so treat it as private licensed data.
+It is NOT an operational permission record. Its meta.permission is null.
+Once documented rights for the intended runtime are established, fill the
+permission file using the source hashes in the accompanying private manifest.
+Bind a new copy, without rebuilding the catalog:
+    python -m estimate.agent_core bind-index --index private_data/operis_catalog_index_v2.sqlite --output private_data/catalog_index.sqlite --permission private_data/permission.json --expected-index-sha256 HASH_FROM_MANIFEST
+Then use suggest/export as described above. Binding never grants rights;
+it records an independently verified scope. No automatic transfer to any
+cloud agent or public hosting.

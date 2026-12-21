@@ -137,6 +137,39 @@ def build_index(catalog, units, output, permit):
         raise
 
 
+
+def bind_index(index, output, permit, expected_index_sha256):
+    """Make an operational copy of a diagnostic index after explicit approval.
+    Does not create or imply a license. The declared scope must be verified by
+    the owner before preparing the permission record.
+    """
+    if digest(index) != expected_index_sha256:
+        raise ValueError("Unexpected diagnostic index SHA-256")
+    with closing(ro(index)) as source:
+        meta = json.loads(source.execute("SELECT value FROM meta").fetchone()[0])
+        if meta.get("schema") != VERSION or meta.get("diagnostic") is not True or meta.get("permission") is not None:
+            raise ValueError("Expected unbound diagnostic index")
+        p = permission(permit, meta)
+        if source.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise ValueError("Diagnostic index integrity failed")
+        out = Path(output)
+        out.touch(exist_ok=False)
+        try:
+            with closing(sqlite3.connect(out)) as dest, dest:
+                source.backup(dest)
+                if digest(index) != expected_index_sha256:
+                    raise ValueError("Diagnostic index changed")
+                bound = dict(meta, permission=p, diagnostic=False, diagnostic_index_sha256=expected_index_sha256)
+                dest.execute("UPDATE meta SET value=?", (json.dumps(bound, sort_keys=True),))
+                if dest.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    raise ValueError("Operational index integrity failed")
+            return dict(index_sha256=digest(out), catalog_sha256=meta["catalog_sha256"],
+                        units_sha256=meta["units_sha256"], export_allowed=p.get("export") is True)
+        except Exception:
+            out.unlink(missing_ok=True)
+            raise
+
+
 def candidates(db, item, limit=8):
     supplied = norm(item.get("basis_code"))
     u = unit(item.get("unit"))
@@ -230,6 +263,9 @@ def main():
     sub = parser.add_subparsers(dest="action",required=True)
     b = sub.add_parser("index")
     for k in ("catalog","units","output","permission"): b.add_argument("--"+k,required=True,type=Path)
+    bind = sub.add_parser("bind-index")
+    for k in ("index","output","permission"): bind.add_argument("--"+k,required=True,type=Path)
+    bind.add_argument("--expected-index-sha256",required=True)
     for action in ("suggest","export"):
         s = sub.add_parser(action)
         for k in ("index","input","permission","review"): s.add_argument("--"+k,required=True,type=Path)
@@ -240,6 +276,8 @@ def main():
     a = parser.parse_args()
     if a.action=="index":
         print(json.dumps(build_index(a.catalog,a.units,a.output,a.permission),ensure_ascii=False)); return
+    if a.action=="bind-index":
+        print(json.dumps(bind_index(a.index,a.output,a.permission,a.expected_index_sha256),ensure_ascii=False)); return
     fresh = suggest(a.index,a.input,a.permission)
     if a.action=="suggest":
         with a.review.open("xb") as f: f.write(canonical(fresh))

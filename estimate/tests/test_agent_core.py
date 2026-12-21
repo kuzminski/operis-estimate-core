@@ -97,3 +97,33 @@ class AgentCoreTests(unittest.TestCase):
                 db.close()
             self.assertEqual(digest(catalog),json.loads(permit.read_text())["catalog_sha256"])
             with self.assertRaises(FileExistsError): build_index(catalog,units,out,permit)
+
+    def test_bind_diagnostic_index_requires_hash_and_explicit_permission(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from estimate.agent_core import bind_index, digest
+        with tempfile.TemporaryDirectory() as root:
+            p=Path(root); source=p/"diagnostic.db"; out=p/"bound.db"; permit=p/"permission.json"
+            meta=dict(schema=1,diagnostic=True,permission=None,catalog_sha256="a"*64,units_sha256="b"*64)
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE meta(value TEXT)")
+                db.execute("INSERT INTO meta VALUES (?)",(json.dumps(meta),))
+            d=digest(source)
+            permission=dict(catalog_sha256="a"*64,units_sha256="b"*64,
+                            license_basis="synthetic test",permitted_use="tests only",matching=False,export=False)
+            permit.write_text(json.dumps(permission),encoding="utf-8")
+            with self.assertRaises(ValueError): bind_index(source,out,permit,d)
+            self.assertFalse(out.exists())
+            permission["matching"]=True
+            permit.write_text(json.dumps(permission),encoding="utf-8")
+            with self.assertRaises(ValueError): bind_index(source,out,permit,"c"*64)
+            self.assertFalse(out.exists())
+            report=bind_index(source,out,permit,d)
+            self.assertFalse(report["export_allowed"])
+            self.assertEqual(digest(source),d)
+            with sqlite3.connect(out) as db:
+                bound=json.loads(db.execute("SELECT value FROM meta").fetchone()[0])
+            self.assertEqual(bound["permission"],permission)
+            self.assertFalse(bound["diagnostic"])
+            with self.assertRaises(FileExistsError): bind_index(source,out,permit,d)
