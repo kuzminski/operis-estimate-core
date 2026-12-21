@@ -132,3 +132,32 @@ class AgentDraftTests(unittest.TestCase):
         with self.assertRaises(ValueError): render_draft(self.db,review,decisions,"TEST",{})
         self.db.execute("UPDATE native_flags SET mask=?,root_match=0 WHERE id='b'",(SOURCE_BASIS_MASK,))
         with self.assertRaises(ValueError): render_draft(self.db,review,decisions,"TEST",{})
+
+
+    def test_propose_exact_and_ambiguous(self):
+        from estimate.agent_catalog_rank import propose_decisions
+        review=self.review()
+        row=review["items"][0]
+        row["candidates"]=[dict(assess(self.db,self.db.execute("SELECT * FROM entries WHERE id='a'").fetchone(),row,{}),
+                                exact_description=True,rank_score=1)]
+        choices=propose_decisions(review)["choices"]
+        self.assertEqual(choices[row["id"]]["action"],"select")
+        self.assertEqual(choices[review["items"][1]["id"]]["action"],"defer")
+        row["candidates"].append(dict(row["candidates"][0],id="b",draft_eligible=False))
+        self.assertEqual(propose_decisions(review)["choices"][row["id"]]["action"],"defer")
+
+    def test_lookup_prefix_unit_alias_and_cable_conflict(self):
+        from estimate.agent_draft import lookup_rows
+        self.db.executescript("""
+            CREATE VIRTUAL TABLE search USING fts5(id UNINDEXED, description);
+            INSERT INTO search SELECT id,lower(description) FROM entries;
+        """)
+        row=dict(description="rura PE DN 90",unit="mb")
+        self.assertEqual(unit_for(self.db,row)["unit_code"],"040")
+        candidates=lookup_rows(self.db,row,{})
+        self.assertTrue(any(x["id"]=="a" and x["draft_eligible"] for x in candidates))
+        self.db.execute("UPDATE entries SET description='montaż kabla YKY 5x4' WHERE id='a'")
+        row=dict(description="montaż kabla YKY 5x10",unit="m")
+        x=assess(self.db,self.db.execute("SELECT * FROM entries WHERE id='a'").fetchone(),row,{})
+        self.assertTrue(x["cable_conflict"])
+        self.assertFalse(x["draft_eligible"])
