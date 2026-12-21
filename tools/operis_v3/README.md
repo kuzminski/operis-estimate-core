@@ -19,3 +19,49 @@ python -m unittest discover -s tools/operis_v3 -p 'test_*.py' -v
 1. Owner-approved source permissions and licensed native RMS restoration/export, including variant and percentage evidence.
 2. Build an approved reusable norm registry and dated, regional resource/full-work price registry. Do not treat historical observations as approved defaults.
 3. Connect the existing agent PDF draft review to the pricing inputs and qualify a complete real job, with a paired comparison against licensed Norma. Do not claim autonomous production readiness before these gates.
+
+
+## Catalog-first agent workflow (2026-12-21)
+The default deliverable is an ATH with real catalog positions, not independent
+pricing. Use the existing PDF ledger workflow; the agent reads/transcribes the
+PDF and records any missing scope (e.g. trench cross-section or cable variant).
+All catalog families enter ranking. FTS exact/AND/prefix routes improve recall;
+unit alias mb -> m is not a scale conversion. A ranked candidate is not a
+verified engineering match. Explicit diameter, material, action and cable
+conflicts remain blocked. Complex/ambiguous catalog variants are not promoted
+to a native basis without the existing qualification rules.
+
+1. Restore the private enriched index from the owner-provided archive, verify
+   its SHA-256 against its manifest, and keep it outside Git. The diagnostic
+   index is not permission. Bind it using the documented private permission
+   record, as in docs/AGENT_FIRST_V2.md.
+2. Run `python -m estimate.agent_draft inspect-pdf --pdf JOB.pdf --output inspection.json`.
+   Create the page ledger as described in docs/AGENT_PDF_DRAFT.md.
+3. Run `python -m estimate.agent_draft prepare --pdf JOB.pdf --transcription ledger.json --index catalog_index.sqlite --permission permission.json --review review.json`.
+4. Run `python -m estimate.agent_draft propose --review review.json --decisions choices.json`.
+   Review the proposals as the agent. Unique exact or strongly separated
+   lexical matches may be proposed; do not treat scores as probabilities.
+   Resolve remaining rows using alternate catalog search and exact IDs with
+   engineering reasons, or defer visibly. Exact native evidence can be supplied
+   via the existing paired probe/restored options to prepare and draft.
+5. Run `python -m estimate.agent_draft draft --pdf JOB.pdf --transcription ledger.json --index catalog_index.sqlite --permission permission.json --review review.json --decisions choices.json --output PROBA_INCOMPLETE_JOB.ath --report handoff.json`.
+   The draft preserves all quantities and native basis identities. The agent
+   must report the catalog and unresolved counts. Do not equate complete
+   transcription to complete catalog mapping.
+6. Open draft in licensed Norma, restore original catalog RMS, resolve variants
+   and export a separate ATH. Then run
+   `python tools/operis_v3/audit_catalog_handoff.py --draft PROBA_INCOMPLETE_JOB.ath --restored NATIVE_JOB.ath --report restored.json`.
+   The read-back checks ordered positions, units, quantities, bases, native
+   marker, RMS links and arithmetic. Numeric RMS observations and percent
+   warnings are preserved for review; they are not automatically approved.
+7. Price approved RMS with the existing calculation engine and sourced
+   effective regional prices. Keep JSON/CSV alongside the native estimate.
+   The independent priced ATH path is explicitly opt-in
+   (`--allow-individual-ath`) and refuses rows already carrying native_basis.
+   Do not use it as a substitute for catalog-bound ATH; final native prices
+   and markups are saved through licensed Norma until a catalog-preserving
+   priced writer is qualified.
+
+Acceptance: a real mixed BOQ must preserve every source row, report coverage,
+reopen in Norma with correct catalog bases, restore RMS and independently
+reconcile prices. No claim of production autonomy until these gates pass.
