@@ -7,6 +7,7 @@ from contextlib import closing
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from estimate import agent_core as core
+from estimate import agent_catalog_rank as ranking
 from estimate.agent_catalog_enrichment import FLAG_ORDER, SOURCE_BASIS_MASK
 
 SCHEMA = 1
@@ -209,7 +210,9 @@ def has_table(db,name):
 
 
 def unit_for(db,row):
-    key=core.unit(row["unit"])
+    key=ranking.unit_key(row["unit"])
+    if key!=core.unit(row["unit"]):
+        return unit_for(db,dict(row,unit="m"))
     if has_table(db,"native_units"):
         # Exact native dictionary, then unique normalized spelling. No scale
         # conversion. The one explicit Polish abbreviation is source-observed.
@@ -263,9 +266,12 @@ def assess(db,c,row,evidence):
         return a
     aa,ba=action(row["description"]),action(x["description"])
     x["action_conflict"]=bool(aa and ba and aa.isdisjoint(ba))
+    ac=ranking.cable_sections(row["description"]); bc=ranking.cable_sections(x["description"])
+    x["cable_conflict"]=bool(ac and bc and ac.isdisjoint(bc))
+    x["cable_unconfirmed"]=bool(ac and not bc)
     exact=core.BASIS.fullmatch(x["code"])
     mapping=row["unit_mapping"] if "unit_mapping" in row else unit_for(db,row)
-    same_unit=core.unit(row["unit"])==core.unit(x["raw_unit"])
+    same_unit=ranking.unit_key(row["unit"])==ranking.unit_key(x["raw_unit"])
     compatible_unit=bool(mapping and same_unit and (not x["unit_code"] or str(x["unit_code"])==str(mapping["unit_code"])))
     duplicates=db.execute("SELECT count(*) FROM entries WHERE code_key=? AND edition=? AND unit_key=?",
                           (x["code_key"],x["edition"],x["unit_key"])).fetchone()[0]
@@ -274,10 +280,11 @@ def assess(db,c,row,evidence):
     x["draft_eligible"]=bool(exact and compatible_unit and x["edition"] and x["description"] and
         re.fullmatch(r"\d{3}",str(x["unit_code"])) and duplicates==1 and
         (status=="CATALOG_REVIEW" or (status=="NATIVE_VARIANT_REQUIRED" and native)) and
-        not x["dimension_conflict"] and not x["material_conflict"] and not x["action_conflict"])
-    x["needs_dimension_confirmation"]=x["dimension_unconfirmed"]
+        not x["dimension_conflict"] and not x["material_conflict"] and not x["action_conflict"] and not x["cable_conflict"])
+    x["needs_dimension_confirmation"]=x["dimension_unconfirmed"] or x["cable_unconfirmed"]
     x["native_flags"]=[]
     x["source_basis_eligible"]=False
+    x["inferred_basis_review_eligible"]=False
     if has_table(db,"native_flags") and status=="NATIVE_VARIANT_REQUIRED":
         f=db.execute("SELECT mask,root_match FROM native_flags WHERE id=?",(x["id"],)).fetchone()
         if f:
@@ -290,28 +297,22 @@ def assess(db,c,row,evidence):
             # Preserve a code printed in the source PDF, not an inferred variant.
             # Only question/criterion/description/RMS variant dependencies may
             # pass this distinct, explicitly incomplete draft state.
-            x["source_basis_eligible"]=bool(exact and compatible_unit and f["root_match"]==1 and
+            native_pending=bool(exact and compatible_unit and f["root_match"]==1 and
                 mask>0 and not mask & ~SOURCE_BASIS_MASK and duplicates==1 and len(matching_editions)==1 and
-                source_code==core.norm(x["code"]) and x["edition"] and x["description"] and
+                x["edition"] and x["description"] and
                 (not source_edition or edition_key(source_edition)==edition_key(x["edition"])) and
                 not any(s in core.norm(x["edition"]) for s in ("wycofan","nigdy nie zatwierdz")) and
-                not x["dimension_conflict"] and not x["material_conflict"] and not x["action_conflict"])
+                not x["dimension_conflict"] and not x["material_conflict"] and not x["action_conflict"] and not x["cable_conflict"])
+            x["source_basis_eligible"]=bool(native_pending and source_code==core.norm(x["code"]))
+            # A real, uniquely identified index basis may be handed to Norma
+            # as a pending experimental choice, not as a resolved variant.
+            # No RMS or variant answer is inferred or serialized.
+            x["inferred_basis_review_eligible"]=bool(native_pending and not source_code)
     return x
 
 
-def lookup_rows(db,row,evidence,limit=20):
-    # A wider shortlist is only a starting point. Exact IDs may also be
-    # searched and selected later, independently of this shortlist.
-    result=core.candidates(db,row,limit=limit)
-    out=[]
-    for candidate in result:
-        original=db.execute("SELECT * FROM entries WHERE id=?",(candidate["id"],)).fetchone()
-        if original is None:
-            continue
-        a=assess(db,original,row,evidence)
-        a["rank_score"]=candidate["rank_score"]
-        out.append(a)
-    return out
+def lookup_rows(db,row,evidence,limit=30):
+    return ranking.rank(db,row,evidence,assess,edition_key,limit)
 
 
 def prepare(index,pdf,ledger_path,permit,probe=None,restored=None):
@@ -352,8 +353,8 @@ def choose(db,row,decision,evidence):
             hint=dict(code=c["code"],edition=c["edition"],id=c["id"],status=c["status"])
         return dict(pd="\t"*6+"0",pd5="\tKATSRC_UNDEF\t\t",unit=m,status="UNRESOLVED_PLACEHOLDER",
                     reason=reason,candidate=hint)
-    if action not in ("select","source_basis"):
-        raise ValueError("Decision action must be select, source_basis or defer")
+    if action not in ("select","source_basis","native_review"):
+        raise ValueError("Decision action must be select, source_basis, native_review or defer")
     c=db.execute("SELECT * FROM entries WHERE id=?",(decision.get("candidate_id"),)).fetchone()
     if c is None:
         raise ValueError("Unknown candidate ID")
@@ -361,9 +362,12 @@ def choose(db,row,decision,evidence):
     if action=="source_basis":
         if not x["source_basis_eligible"]:
             raise ValueError("Exact source-basis native review not supported; defer: "+row["id"])
+    elif action=="native_review":
+        if not x["inferred_basis_review_eligible"] or decision.get("confirm_native_review") is not True:
+            raise ValueError("Inferred basis requires explicit experimental native review; defer: "+row["id"])
     elif not x["draft_eligible"]:
         raise ValueError("Candidate blocked; defer or resolve with native evidence: "+row["id"])
-    if action=="select" and x["needs_dimension_confirmation"] and decision.get("confirm_dimension") is not True:
+    if action in ("select","native_review") and x["needs_dimension_confirmation"] and decision.get("confirm_dimension") is not True:
         raise ValueError("Dimension not explicit in catalog description; confirm or defer")
     if row["basis_code"] and core.norm(row["basis_code"])!=core.norm(x["code"]) and decision.get("confirm_basis_change") is not True:
         raise ValueError("Original basis differs; confirm change or defer")
@@ -371,10 +375,10 @@ def choose(db,row,decision,evidence):
         raise ValueError("Original edition differs; confirm change or defer")
     kind,catalog,position=core.BASIS.fullmatch(x["code"]).groups()
     pd="\t".join((core.field(x["edition"]),kind,catalog+" "+position,catalog,position,"","1"))
-    native_pending=action=="source_basis"
+    native_pending=action in ("source_basis","native_review")
     native_unit=row["unit_mapping"] if native_pending else dict(raw_unit=x["raw_unit"],unit_code=x["unit_code"],evidence="EXACT_CATALOG_UNIT")
     return dict(pd=pd,pd5=None,unit=native_unit,
-                status="SOURCE_BASIS_NATIVE_REVIEW" if native_pending else ("NATIVE_REFERENCE_DRAFT" if x["native_reference_position"] is not None else "CATALOG_DRAFT"),
+                status=("INFERRED_BASIS_NATIVE_REVIEW" if action=="native_review" else "SOURCE_BASIS_NATIVE_REVIEW") if native_pending else ("NATIVE_REFERENCE_DRAFT" if x["native_reference_position"] is not None else "CATALOG_DRAFT"),
                 reason=reason,candidate=dict(id=x["id"],code=x["code"],edition=x["edition"],
                   catalog_status=x["catalog_status"],native_flags=x["native_flags"],
                   dimension_unconfirmed=x["dimension_unconfirmed"],native_reference_position=x["native_reference_position"]))
@@ -406,7 +410,7 @@ def render_draft(db,review,decisions,title,evidence):
             source_quantity=row["source_quantity"],quantity=row["quantity"],source_basis=row["basis_code"],
             native_unit=u,status=x["status"],candidate=x["candidate"],reason=x["reason"]))
     data=("\r\n".join(lines)+"\r\n").encode("cp1250",errors="strict")
-    counts={s:sum(r["status"]==s for r in report) for s in ("CATALOG_DRAFT","NATIVE_REFERENCE_DRAFT","SOURCE_BASIS_NATIVE_REVIEW","UNRESOLVED_PLACEHOLDER")}
+    counts={s:sum(r["status"]==s for r in report) for s in ("CATALOG_DRAFT","NATIVE_REFERENCE_DRAFT","SOURCE_BASIS_NATIVE_REVIEW","INFERRED_BASIS_NATIVE_REVIEW","UNRESOLVED_PLACEHOLDER")}
     return data,dict(review_sha256=review_hash,pdf_sha256=review["pdf_sha256"],index_sha256=review["index_sha256"],
                      ath_sha256=hashlib.sha256(data).hexdigest(),author=author,coverage=review["coverage"],
                      input_positions=len(review["items"]),output_positions=len(report),counts=counts,rows=report,
@@ -423,6 +427,9 @@ def add_context(p):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest="action",required=True)
+    propose=sub.add_parser("propose")
+    propose.add_argument("--review",required=True,type=Path)
+    propose.add_argument("--decisions",required=True,type=Path)
     ins=sub.add_parser("inspect-pdf")
     ins.add_argument("--pdf",required=True,type=Path); ins.add_argument("--output",required=True,type=Path)
     lookup=sub.add_parser("lookup")
@@ -438,6 +445,11 @@ def main():
             for k in ("decisions","output","report"): p.add_argument("--"+k,required=True,type=Path)
             p.add_argument("--title",default="OPERIS - PROBA")
     a=parser.parse_args()
+    if a.action=="propose":
+        decisions=ranking.propose_decisions(read_json(a.review))
+        write_json(a.decisions,decisions)
+        print(json.dumps({k:sum(c["action"]==k for c in decisions["choices"].values()) for k in ("select","source_basis","native_review","defer")}))
+        return
     if a.action=="inspect-pdf":
         write_json(a.output,inspect_pdf(a.pdf)); return
     if a.action=="lookup":
@@ -467,7 +479,7 @@ def main():
         data,report=render_draft(db,fresh,read_json(a.decisions),a.title,evidence)
     if core.digest(a.index)!=fresh["index_sha256"] or core.digest(a.pdf)!=fresh["pdf_sha256"] or core.digest(a.transcription)!=fresh["transcription_sha256"]:
         raise ValueError("Source changed during export")
-    if (report["counts"]["UNRESOLVED_PLACEHOLDER"] or report["counts"]["SOURCE_BASIS_NATIVE_REVIEW"]) and not a.output.name.startswith("PROBA_INCOMPLETE_"):
+    if (report["counts"]["UNRESOLVED_PLACEHOLDER"] or report["counts"]["SOURCE_BASIS_NATIVE_REVIEW"] or report["counts"]["INFERRED_BASIS_NATIVE_REVIEW"]) and not a.output.name.startswith("PROBA_INCOMPLETE_"):
         parser.error("Use PROBA_INCOMPLETE_*.ath when unresolved or native-pending rows remain")
     # Keep paired output atomic from the caller's perspective, no overwrite.
     with a.output.open("xb") as f:

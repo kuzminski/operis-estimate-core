@@ -1,0 +1,109 @@
+"""Catalog-first ranking and conservative agent decisions, all families.
+
+Lexical signals are not probabilities or evidence of numeric norms.
+No guessed catalog identity; no automatic variants; no permission changes.
+"""
+import hashlib
+import re
+from estimate import agent_core as core
+
+
+def unit_key(value):
+    k=core.unit(value)
+    return "m" if k in ("mb","m.b.","m.b","metr biezacy") else k
+
+
+def cable_sections(description):
+    return set(re.findall(r"\b(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)\b",
+                          core.norm(description).replace(",",".")))
+
+
+def lexical_tokens(description):
+    return {w[:5] if w.isalpha() and len(w)>6 else w for w in core.words(description)}
+
+
+def lexical_score(query, candidate):
+    q=lexical_tokens(query); c=lexical_tokens(candidate)
+    if not q or not c:
+        return 0.0
+    return round(0.65*len(q & c)/len(q)+0.35*len(q & c)/len(q | c),6)
+
+
+def rank(db,row,evidence,assess,edition_key,limit=30):
+    """Multiple FTS retrieval routes; all families, bounded shortlist."""
+    if not 1<=limit<=100:
+        raise ValueError("limit must be 1..100")
+    key=unit_key(row["unit"])
+    query=core.norm(row.get("basis_code"))
+    if query:
+        candidates=db.execute("SELECT * FROM entries WHERE code_key=? AND unit_key=? ORDER BY id",(query,key)).fetchall()
+    else:
+        words=sorted(core.words(row["description"]))
+        if not words or not key:
+            return []
+        terms=['"'+w+'"' for w in words[:40]]
+        prefixes=['"'+(w[:5] if w.isalpha() and len(w)>6 else w)+'"'+('*' if w.isalpha() and len(w)>6 else '') for w in words[:40]]
+        queries=list(dict.fromkeys([" AND ".join(prefixes)," OR ".join(terms)," OR ".join(prefixes)]))
+        found={}
+        for fts in queries:
+            result=db.execute("""SELECT e.* FROM search JOIN entries e ON e.id=search.id
+                WHERE search MATCH ? AND e.unit_key=? ORDER BY bm25(search),e.id LIMIT 400""",(fts,key)).fetchall()
+            found.update((r["id"],r) for r in result)
+        candidates=list(found.values())
+    ranked=[]
+    for original in candidates:
+        c=dict(original)
+        if row.get("basis_edition") and edition_key(row["basis_edition"])!=edition_key(c["edition"]):
+            continue
+        a=assess(db,original,row,evidence)
+        a["rank_score"]=lexical_score(row["description"],c["description"])
+        a["exact_description"]=core.norm(row["description"])==core.norm(c["description"])
+        ranked.append(a)
+    def order(a):
+        conflict=any(a.get(k) for k in ("dimension_conflict","material_conflict","action_conflict","cable_conflict"))
+        return (conflict,not a["exact_description"],-a["rank_score"],a["code"],a["edition"],a["id"])
+    return sorted(ranked,key=order)[:limit]
+
+
+def propose_decisions(review, author="OPERIS catalog-first agent"):
+    """Automatic proposals only; ambiguous or complex rows remain visible.
+    Agent may revise choices and select other exact catalog IDs with reasons.
+    Final exporter independently rebuilds review and validates decisions.
+    """
+    choices={}
+    for row in review["items"]:
+        candidates=row.get("candidates",[])
+        valid=[x for x in candidates if not any(x.get(k) for k in
+            ("dimension_conflict","material_conflict","action_conflict","cable_conflict","needs_dimension_confirmation"))]
+        selected=None; action="select"; reason=""
+        if row.get("basis_code"):
+            # Never replace a supplied basis automatically.
+            exact=[x for x in valid if core.norm(x["code"])==core.norm(row["basis_code"]) and
+                (not row.get("basis_edition") or core.norm(x["edition"])==core.norm(row["basis_edition"]))]
+            if len(exact)==1:
+                c=exact[0]
+                if c.get("draft_eligible") or c.get("source_basis_eligible"):
+                    selected=c;action="select" if c.get("draft_eligible") else "source_basis"
+                    reason="Unique source-declared catalog basis; native RMS restoration required"
+        else:
+            exact=[x for x in valid if x.get("exact_description")]
+            if len(exact)==1 and (exact[0].get("draft_eligible") or exact[0].get("inferred_basis_review_eligible")):
+                selected=exact[0];reason="Unique exact description and compatible native unit; draft pending Norma"
+            elif not exact and valid:
+                ordered=sorted(valid,key=lambda x:(-x.get("rank_score",0),x["id"]))
+                c=ordered[0]; runner=ordered[1].get("rank_score",0) if len(ordered)>1 else 0
+                if (c.get("draft_eligible") or c.get("inferred_basis_review_eligible")) and c.get("rank_score",0)>=0.86 and c["rank_score"]-runner>=0.15:
+                    selected=c;reason="Strong separated lexical match; engineering and native RMS review required"
+        if selected:
+            if not selected.get("draft_eligible") and selected.get("inferred_basis_review_eligible") and not row.get("basis_code"):
+                action="native_review"
+                reason+="; native variant unresolved, no norms asserted"
+            choices[row["id"]]=dict(action=action,candidate_id=selected["id"],reason=reason)
+            if action=="native_review":
+                choices[row["id"]]["confirm_native_review"]=True
+        else:
+            choice=dict(action="defer",reason="No unique safe automatic selection; inspect candidates/native variant")
+            if candidates:
+                choice["candidate_id"]=candidates[0]["id"]
+            choices[row["id"]]=choice
+    return dict(author=core.field(author),review_sha256=hashlib.sha256(core.canonical(review)).hexdigest(),choices=choices)

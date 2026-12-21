@@ -132,3 +132,58 @@ class AgentDraftTests(unittest.TestCase):
         with self.assertRaises(ValueError): render_draft(self.db,review,decisions,"TEST",{})
         self.db.execute("UPDATE native_flags SET mask=?,root_match=0 WHERE id='b'",(SOURCE_BASIS_MASK,))
         with self.assertRaises(ValueError): render_draft(self.db,review,decisions,"TEST",{})
+
+
+    def test_propose_exact_and_ambiguous(self):
+        from estimate.agent_catalog_rank import propose_decisions
+        review=self.review()
+        row=review["items"][0]
+        row["candidates"]=[dict(assess(self.db,self.db.execute("SELECT * FROM entries WHERE id='a'").fetchone(),row,{}),
+                                exact_description=True,rank_score=1)]
+        choices=propose_decisions(review)["choices"]
+        self.assertEqual(choices[row["id"]]["action"],"select")
+        self.assertEqual(choices[review["items"][1]["id"]]["action"],"defer")
+        row["candidates"].append(dict(row["candidates"][0],id="b",draft_eligible=False))
+        self.assertEqual(propose_decisions(review)["choices"][row["id"]]["action"],"defer")
+
+    def test_lookup_prefix_unit_alias_and_cable_conflict(self):
+        from estimate.agent_draft import lookup_rows
+        self.db.executescript("""
+            CREATE VIRTUAL TABLE search USING fts5(id UNINDEXED, description);
+            INSERT INTO search SELECT id,lower(description) FROM entries;
+        """)
+        row=dict(description="rura PE DN 90",unit="mb")
+        self.assertEqual(unit_for(self.db,row)["unit_code"],"040")
+        candidates=lookup_rows(self.db,row,{})
+        self.assertTrue(any(x["id"]=="a" and x["draft_eligible"] for x in candidates))
+        self.db.execute("UPDATE entries SET description='montaż kabla YKY 5x4' WHERE id='a'")
+        row=dict(description="montaż kabla YKY 5x10",unit="m")
+        x=assess(self.db,self.db.execute("SELECT * FROM entries WHERE id='a'").fetchone(),row,{})
+        self.assertTrue(x["cable_conflict"])
+        self.assertFalse(x["draft_eligible"])
+
+
+    def test_inferred_native_basis_requires_explicit_pending_review(self):
+        from estimate.agent_catalog_enrichment import SOURCE_BASIS_MASK
+        self.db.executescript("""
+            CREATE TABLE native_flags(id,mask,root_match);
+            CREATE TABLE native_units(raw_unit,unit_key,unit_code);
+            INSERT INTO native_units VALUES ('m','m','040');
+        """)
+        self.db.execute("INSERT INTO native_flags VALUES ('b',?,1)",(SOURCE_BASIS_MASK,))
+        review=self.review()
+        row=review["items"][0]
+        candidate=assess(self.db,self.db.execute("SELECT * FROM entries WHERE id='b'").fetchone(),row,{})
+        self.assertTrue(candidate["inferred_basis_review_eligible"])
+        self.assertFalse(candidate["source_basis_eligible"])
+        decisions=self.decisions(review,"b")
+        choice=decisions["choices"][row["id"]]
+        choice["action"]="native_review"
+        with self.assertRaises(ValueError): render_draft(self.db,review,decisions,"TEST",{})
+        choice["confirm_native_review"]=True
+        data,report=render_draft(self.db,review,decisions,"TEST",{})
+        self.assertIn("9999-02",data.decode("cp1250"))
+        self.assertEqual(report["counts"]["INFERRED_BASIS_NATIVE_REVIEW"],1)
+        self.assertEqual(report["norms_verified"],0)
+        self.db.execute("UPDATE native_flags SET mask=mask|512 WHERE id='b'")
+        with self.assertRaises(ValueError): render_draft(self.db,review,decisions,"TEST",{})

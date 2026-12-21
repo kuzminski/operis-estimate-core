@@ -56,6 +56,14 @@ class Pricing(unittest.TestCase):
         self.assertIn("wk=190,00",d)
         self.assertIn("KATSRC_UNDEF",d);self.assertNotIn("pr=NORMA",d)
         self.assertNotIn("[SUMA KONTROLNA]",d)
+    def test_catalog_basis_cannot_be_erased(self):
+        j,p=fixture();j["policy"]=dict(kz="0",kp="0",z="0",vat="0")
+        j["rows"][0]["native_basis"]={"code":"KNR 9-99 9999-01","edition":"SYNTHETIC"}
+        r=calculate(j,p)
+        self.assertTrue(r["complete"])
+        self.assertEqual(r["rows"][0]["native_basis"],j["rows"][0]["native_basis"])
+        with self.assertRaisesRegex(ValueError,"Catalog basis must not be erased"):
+            ath_price_draft(r,"TEST")
     def test_unresolved_scope(self):
         j,p=fixture();j["rows"][0]["unresolved"]=True
         self.assertIsNone(calculate(j,p)["net"])
