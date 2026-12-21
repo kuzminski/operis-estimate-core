@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from donor_audit import audit
+from ingest_pdf_hints import load_hints, rank_hints
 
 HEADERS = ('Lp', 'Podstawa', 'Opis', 'JM', 'Ilość')
 BASIS = re.compile(r'(KNR(?:-W)?|KNNR|KSNR) ([A-Z0-9-]+) (\d{4}-\d{2,4})', re.I)
@@ -81,6 +82,7 @@ def build_review(input_path, database, tables_path):
     rows = read_input(input_path)
     report = audit(database, include_candidates=True)
     candidates = [c for c in report['candidates'] if BASIS.fullmatch(code(c))]
+    pdf_hints = load_hints(database)
     tables = []
     with Path(tables_path).open(encoding='utf-8-sig') as f:
         for line in f:
@@ -122,6 +124,8 @@ def build_review(input_path, database, tables_path):
                 continue
             seen.add((title, number))
             row['table_hints'].append(dict(catalog=title, table=number, name=name, rank_score=round(s, 4), weak_overlap=s < 0.1, status='TABLE_ONLY'))
+        if pdf_hints:
+            row['pdf_hints'] = rank_hints(pdf_hints, query, row['unit'], row['supplied'], score, tokens, unit_key, norm)
         row['selected'] = ''
     return dict(schema=1, rows=rows, donor_sha256=report['source_sha256'],
                 table_sha256=hashlib.sha256(Path(tables_path).read_bytes()).hexdigest(),
