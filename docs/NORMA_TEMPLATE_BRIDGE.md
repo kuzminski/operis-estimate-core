@@ -47,7 +47,7 @@ on 2026-12-21; catalog RMS restoration was observed. This is a limited
 manual proof of concept, not general format validation. Do not bypass
 import validation.
 Do not implement ATH2 writing without resolving the permission notice
-observed in the supplied export. Final KST must be saved by licensed Norma.
+observed in the supplied export. ATH is the sole target export format of OPERIS. Optional native saves (KST/KSTX) remain the responsibility of licensed Norma.
 
 ## Acceptance
 
@@ -62,7 +62,7 @@ observed in the supplied export. Final KST must be saved by licensed Norma.
 - Evaluate actual candidate precision on an independently reviewed set
   (no overlap score is proof). Expand historical corpus as needed.
 - Prioritize integrating the price-free ATH handoff and improving catalog
-  column selection. Full native save/reopen remains an acceptance gate.
+  column selection. Reopening the saved ATH and checking a larger mixed BOQ remain acceptance gates.
 
 Manufacturer FAQ on CSV import:
 https://ath.pl/pl-pl/pomoc/faq/id/2871/key/jak-zaimportowac-przedmiar-z-excela
@@ -94,3 +94,15 @@ norms, no prices. The data remained outside Git.
   compare all positions and resource rows. Then test a mixed real BOQ,
   including unresolved bases and analogies. Do not silently drop any item.
 - Do not commit the owner's screenshots or private catalog/resource data.
+
+## File-level qualification — 2026-12-21 (supersedes screenshot-only findings)
+
+Owner supplied the saved ATH and KSTX. Both duplicate uploads are byte-identical to their respective earlier files. The saved ATH identifies Norma writer 5.17.400.5 (wf=5). Compared against the original sparse ATH:
+
+- 3/3 positions preserved by position ID, including full seven-field basis, descriptions, units and quantities; all 3 marked KATSRC_KATAL in pd5.
+- 17 RMS master entries, 20 position-RMS links, all resolved. All 18 non-percent links satisfy exact Decimal quantity times norm equals recorded total; 2 percentage material entries evaluated separately. All 17 master totals agree with sum of linked quantities. All master unit prices zero.
+- Original position IDs ordered 1,2,3; saved IDs ordered 2,1,3 with renumbered ordinals. Cause unknown; do not assume automatic preservation of order. Compare semantic identity and order separately, and test order preservation on a larger sample.
+- Native saved ATH has checksum section; presence observed, algorithm not independently verified. Do not synthesize checksum.
+- KSTX is opaque binary, not a ZIP archive or readable XML. Native save file exists; native reopen has not been witnessed. No need to decode or generate it.
+- Gate: sparse ATH import + RMS restoration + ATH export PASS for this three-position sample. General compatibility, restored norm equivalence beyond this sample, prices, larger BOQ and reopen remain unqualified. ATH is the selected sole export target; KSTX/PRDX/XML writers out of scope.
+- Ingest audit caveat: native restored rows contain standard wcn/np fields and percentage RMS op markers. Existing conservative filter can exclude such legitimate rows; distinguish observed default fields from actual modifications using reference samples before relaxing. Do not add owner files or proprietary RMS to Git.
