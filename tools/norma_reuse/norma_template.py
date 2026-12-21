@@ -153,7 +153,7 @@ def selected_rows(review, fresh):
         if not isinstance(selected, str):
             raise ValueError('Selection must be empty, candidate ID or index 1-3')
         candidate = next((c for c in row['candidates'] if c['id'] == selected), None)
-        if selected and (candidate is None or candidate['status'] not in ('HISTORICAL_REVIEW', 'SOURCE_DECLARED')):
+        if selected and (candidate is None or candidate['status'] not in ('HISTORICAL_REVIEW', 'CATALOG_BASIS_REVIEW', 'SOURCE_DECLARED')):
             raise ValueError('Selection missing or conflicted; resolve in Norma')
         yield row, candidate
 
@@ -171,8 +171,8 @@ def render_ath(rows, title):
     # Never invent a producer serial, checksum, unit code, norm, price or catalog column.
     lines = ['[KOSZTORYS ATHENASOFT]', 'wf=5', 'pr=OPERIS\t0.1', 'nan=' + field(title), 'wan=PLN', '']
     for index, (row, c) in enumerate(rows, 1):
-        if c is None or c['status'] != 'HISTORICAL_REVIEW':
-            raise ValueError('ATH probe requires all positions selected from non-conflicted historical donors')
+        if c is None or c['status'] not in ('HISTORICAL_REVIEW', 'CATALOG_BASIS_REVIEW'):
+            raise ValueError('ATH probe requires reviewed, eligible catalog bases; historical RMS is never exported')
         unit = c['unit_raw'].split('\t')
         if len(unit) != 2 or not re.fullmatch(r'\d{3}', unit[1]) or unit_key(unit[0]) != unit_key(row['unit']):
             raise ValueError('Unknown or incompatible native unit code')

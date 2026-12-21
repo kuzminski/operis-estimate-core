@@ -7,6 +7,7 @@ import re
 import sqlite3
 from collections import Counter, defaultdict
 from pathlib import Path
+from ath_field_rules import basis_options, load_native_keys
 
 
 def clean(value):
@@ -27,6 +28,7 @@ def audit(path, review_path=None, *, include_candidates=False):
         positions = list(db.execute('SELECT pair_id, position_id, catalog_type, catalog_no, position_no, publisher, unit_raw, description, basis_extra, basis_flag FROM positions'))
         links = list(db.execute('SELECT pair_id, position_id, rms_ref, type, resource_id, resource_unit, norm_nz FROM position_rms'))
         masters = list(db.execute('SELECT pair_id, rms_ref FROM rms_master'))
+        native_keys = load_native_keys(db)
     finally:
         db.close()
     hashes = Counter(clean(e['ath_sha256']).lower() for e in estimates)
@@ -90,11 +92,10 @@ def audit(path, review_path=None, *, include_candidates=False):
             'candidate_groups': len(rows), 'candidate_observations': sum(len(m) for _, m, _ in rows),
             'candidate_status': dict(Counter(status for _, _, status in rows)),
             'normative_verified': 0, 'prices_imported': 0}
+    options = basis_options(rows, native_keys)
+    result['basis_option_status'] = dict(Counter(c['status'] for c in options))
     if include_candidates:
-        result['candidates'] = [dict(kind=g[0], catalog=g[1], position=g[2], edition=g[3], unit=g[4],
-            unit_raw=members[0][0]['unit_raw'], description=clean(members[0][0]['description']),
-            status=status, locator=';'.join(f"{p['pair_id']}:{p['position_id']}" for p, _ in members))
-            for g, members, status in rows]
+        result['candidates'] = options
     return result
 
 

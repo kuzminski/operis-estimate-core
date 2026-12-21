@@ -7,10 +7,12 @@ import sqlite3
 from collections import Counter
 from pathlib import Path
 
+from ath_field_rules import position_markers, rms_requires_review
+
 SECTION = re.compile(r'^(-?)\[([^\]\r\n]+)\][ \t]*$', re.M)
 
 
-def parse(raw):
+def parse(raw, *, evidence=None):
     text = raw.decode('cp1250').replace('\r\n', '\n').replace('\r', '\n')
     sections = list(SECTION.finditer(text))
     if not sections or sections[0].groups() != ('', 'KOSZTORYS ATHENASOFT'):
@@ -42,7 +44,8 @@ def parse(raw):
                 raise ValueError('Unsupported position basis or missing ID')
             publisher, kind, full, catalog, position, extra, flag = basis
             # These are observed modifications, not authoritative interpretations of flags.
-            markers = [k for k in ('uw', 'krn', 'nsn', 'prn', 'wcn') if fields.get(k, '').strip()]
+            markers, modern = position_markers(fields, basis)
+            if evidence is not None: evidence[fields['id']] = modern
             if markers:
                 extra += ' | REVIEW_FIELDS:' + ','.join(markers)
             current = [fields['id'], element, publisher, kind, full, catalog, position,
@@ -55,7 +58,7 @@ def parse(raw):
             if current is None:
                 raise ValueError('RMS outside active position')
             links.append((current[0], name.split()[-1], fields.get('nz', ''), fields.get('np', ''), fields.get('op', '')))
-            if fields.get('op', '').strip() or fields.get('np', '') not in ('', '1'):
+            if rms_requires_review(fields, master.get(name.split()[-1]), modern):
                 if 'REVIEW_RMS_FLAGS' not in current[7]:
                     current[7] += ' | REVIEW_RMS_FLAGS'
     if len({p[0] for p in positions}) != len(positions) or any(r[1] not in master for r in links):
@@ -80,6 +83,7 @@ def ingest(base, paths, output):
         UPDATE rms_master SET price_ce='', price_cw='', total_amount_il='', price_source='';
         UPDATE position_rms SET resource_price='', price_source='', wa='', wb='', amount_il='';
         DELETE FROM measure_lines;
+        CREATE TABLE IF NOT EXISTS ath_basis_evidence (pair_id TEXT, position_id TEXT, source_sha256 TEXT, rule_version TEXT, PRIMARY KEY(pair_id,position_id));
         CREATE TABLE IF NOT EXISTS ingest_sources (sha256 TEXT PRIMARY KEY, source_name TEXT, status TEXT, active_count INTEGER, inactive_count INTEGER);
         ''')
         known = {r[0] for r in db.execute('SELECT ath_sha256 FROM estimates')}
@@ -93,7 +97,8 @@ def ingest(base, paths, output):
                 stats['duplicate_bytes'] += 1
                 continue
             try:
-                positions, master, links, inactive = parse(raw)
+                evidence = {}
+                positions, master, links, inactive = parse(raw, evidence=evidence)
             except (UnicodeError, ValueError):
                 stats['rejected_files'] += 1
                 continue
@@ -101,6 +106,7 @@ def ingest(base, paths, output):
             db.execute('INSERT INTO estimates(pair_id,ath_sha256) VALUES (?,?)', (pair,digest))
             for p in positions:
                 db.execute('INSERT INTO positions(pair_id,position_id,element_no,publisher,catalog_type,catalog_pos_full,catalog_no,position_no,basis_extra,basis_flag,description,ordinal,unit_raw) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', (pair,*p))
+            db.executemany('INSERT INTO ath_basis_evidence VALUES (?,?,?,?)', [(pair,p[0],digest,'STANDARD-1') for p in positions if evidence.get(p[0]) and not p[7].strip() and p[8]=='1'])
             for ref, m in master.items():
                 db.execute('INSERT INTO rms_master(pair_id,rms_ref,type,resource_name,resource_id,unit) VALUES (?,?,?,?,?,?)', (pair,ref,*m))
             for pos, ref, nz, np, op in links:
