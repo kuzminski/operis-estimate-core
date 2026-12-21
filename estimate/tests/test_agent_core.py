@@ -60,3 +60,40 @@ class AgentCoreTests(unittest.TestCase):
         with self.assertRaises(ValueError): render(rev,dec,"SYNTHETIC")
         rev["coverage_issues"]=["unparsed page"]
         with self.assertRaises(ValueError): render(rev,self.decision(rev),"SYNTHETIC")
+
+    def test_build_index_synthetic(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from estimate.agent_core import build_index, digest, ro
+        with tempfile.TemporaryDirectory() as root:
+            p=Path(root); catalog=p/"catalog.db"; units=p/"units.db"; out=p/"index.db"; permit=p/"permission.json"
+            with sqlite3.connect(catalog) as db:
+                db.executescript("""
+                    CREATE TABLE Katalogi(IDKatalogu,Podstawa,Wydawnictwo,Blokada,WspR,WspM,WspS);
+                    CREATE TABLE Pozycje(IDPozycji,IDKatalogu,IDKataloguRoot,Podstawa,Opis,GlJednObm,
+                        IDInterpolacjiPozycji,IDKalkulatora,IDParenta,Wariant,PozycjaScalona,WspR,WspM,WspS);
+                    CREATE TABLE PytaniaPozycje(IDPozycji);
+                    CREATE TABLE KryteriaWyboru(IDPozycji);
+                    CREATE TABLE JednostkiObmiaruPozycji(IDPozycji);
+                    CREATE TABLE ZmianyOpisow(IDPozycji);
+                    CREATE TABLE RMSWPozycji(IDPozycji,KombinacjaWariantow);
+                    INSERT INTO Katalogi VALUES ('K','KNR 9-99','SYNTHETIC',0,'','','');
+                    INSERT INTO Pozycje VALUES ('A','K','K','KNR 9-99 9999-01','rura PE DN 90','m',NULL,NULL,NULL,'','','','','');
+                    INSERT INTO Pozycje VALUES ('B','K','K','KNR 9-99 9999-02','rura PE DN 160','m',NULL,NULL,NULL,'','','','','');
+                    INSERT INTO Pozycje VALUES ('C','K','K','KNR 9-99 9999-03','rura PE DN 50','m',NULL,NULL,NULL,'','','','','');
+                    INSERT INTO PytaniaPozycje VALUES ('B');
+                    INSERT INTO RMSWPozycji VALUES ('C','variant');
+                """)
+            with sqlite3.connect(units) as db:
+                db.executescript("CREATE TABLE Jednmiar(TxtJM,KodJM); INSERT INTO Jednmiar VALUES ('m','040');")
+            permit.write_text(json.dumps(dict(catalog_sha256=digest(catalog),units_sha256=digest(units),
+                license_basis="synthetic",permitted_use="tests only",matching=True,export=True)),encoding="utf-8")
+            self.assertEqual(build_index(catalog,units,out,permit),{"CATALOG_REVIEW":1,"NATIVE_VARIANT_REQUIRED":2})
+            db=ro(out)
+            try:
+                self.assertEqual(candidates(db,self.row)[0]["code"],"KNR 9-99 9999-01")
+            finally:
+                db.close()
+            self.assertEqual(digest(catalog),json.loads(permit.read_text())["catalog_sha256"])
+            with self.assertRaises(FileExistsError): build_index(catalog,units,out,permit)

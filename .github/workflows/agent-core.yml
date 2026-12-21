@@ -1,0 +1,19 @@
+name: Agent core synthetic checks
+on:
+  pull_request:
+    paths:
+      - 'estimate/agent_core.py'
+      - 'estimate/tests/test_agent_core.py'
+      - '.github/workflows/agent-core.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m unittest -v estimate.tests.test_agent_core

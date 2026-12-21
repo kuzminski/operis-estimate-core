@@ -6,6 +6,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 
@@ -71,7 +72,7 @@ QUERY = """SELECT hex(p.IDPozycji) AS source_id,p.Podstawa AS code,
     p.GlJednObm AS raw_unit,
     (EXISTS(SELECT 1 FROM PytaniaPozycje q WHERE q.IDPozycji=p.IDPozycji)
     OR EXISTS(SELECT 1 FROM KryteriaWyboru q WHERE q.IDPozycji=p.IDPozycji)
-    OR EXISTS(SELECT 1 FROM JednostkiObmiaruPozycji q WHERE q.IDPozycji=p.IDPozycji)
+    OR p.IDPozycji IN (SELECT IDPozycji FROM JednostkiObmiaruPozycji)
     OR EXISTS(SELECT 1 FROM ZmianyOpisow q WHERE q.IDPozycji=p.IDPozycji)
     OR p.IDInterpolacjiPozycji IS NOT NULL OR p.IDKalkulatora IS NOT NULL
     OR p.IDParenta IS NOT NULL OR trim(coalesce(p.Wariant,''))<>''
@@ -82,7 +83,8 @@ QUERY = """SELECT hex(p.IDPozycji) AS source_id,p.Podstawa AS code,
     OR coalesce(k.WspR,'') NOT IN ('','1') OR coalesce(k.WspM,'') NOT IN ('','1')
     OR coalesce(k.WspS,'') NOT IN ('','1')
     OR coalesce(n.WspR,'') NOT IN ('','1') OR coalesce(n.WspM,'') NOT IN ('','1')
-    OR coalesce(n.WspS,'') NOT IN ('','1')) AS complex
+    OR coalesce(n.WspS,'') NOT IN ('','1')
+    OR EXISTS(SELECT 1 FROM RMSWPozycji rp WHERE rp.IDPozycji=p.IDPozycji AND trim(coalesce(rp.KombinacjaWariantow,''))<>'')) AS complex
     FROM Pozycje p JOIN Katalogi k ON k.IDKatalogu=p.IDKataloguRoot
     JOIN Katalogi n ON n.IDKatalogu=p.IDKatalogu"""
 
@@ -93,7 +95,7 @@ def build_index(catalog, units, output, permit):
     out = Path(output)
     out.touch(exist_ok=False)
     try:
-        with ro(units) as u, ro(catalog) as c, sqlite3.connect(out) as db:
+        with closing(ro(units)) as u, closing(ro(catalog)) as c, closing(sqlite3.connect(out)) as db, db:
             if c.execute("PRAGMA quick_check").fetchone()[0] != "ok" or u.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise ValueError("Source integrity check failed")
             mapping = defaultdict(set)
@@ -172,7 +174,7 @@ def suggest(index, input_path, permit):
     if source.stat().st_size > MAX_UPLOAD_BYTES:
         raise ValueError("Input exceeds parser size limit")
     ih, dh = digest(source), digest(index)
-    with ro(index) as db:
+    with closing(ro(index)) as db:
         meta = json.loads(db.execute("SELECT value FROM meta").fetchone()[0])
         if meta["schema"] != VERSION or permission(permit,meta) != meta["permission"]:
             raise ValueError("Index permission or schema changed")
@@ -244,7 +246,10 @@ def main():
         print(json.dumps(dict(rows=len(fresh["items"]),review_sha256=hashlib.sha256(canonical(fresh)).hexdigest(),
                               coverage_issues=len(fresh["coverage_issues"]))))
         return
-    permission(a.permission,export=True)
+    with closing(ro(a.index)) as db:
+        meta = json.loads(db.execute("SELECT value FROM meta").fetchone()[0])
+    if permission(a.permission,meta,export=True) != meta["permission"] or digest(a.index) != fresh["index_sha256"]:
+        raise ValueError("Index or permission changed during export")
     if json.loads(a.review.read_text(encoding="utf-8")) != fresh:
         raise ValueError("Stale or modified review")
     if a.output.suffix.lower()!=".ath" or not a.output.name.startswith("PROBA_"):
