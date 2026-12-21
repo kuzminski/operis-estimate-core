@@ -84,7 +84,7 @@ def calculate(job, prices):
                     k=(txt(row["rate_id"]),unit);require(k in fp,"Full-work price missing")
                     price,ev=fp[k]; v=money(q*price)
                     output.append(dict(base,status="PRICED_FULL_WORK",net=fmt(v),unit_net=fmt(price),
-                        resources=[],price_evidence=ev));continue
+                        resources=[],price_evidence=ev,native_basis=row.get("native_basis")));continue
                 require(mode=="rms","Unsupported calculation mode")
                 ns=row["norms"];require(isinstance(ns,list) and ns,"RMS norms missing")
                 require(row.get("norm_set_complete") is True,"RMS list not declared complete")
@@ -186,6 +186,8 @@ def ath_price_draft(result,title):
     Use the complete JSON/CSV for other priced jobs until native qualification.
     """
     require(result["complete"],"Incomplete job: no total ATH")
+    require(not any(r.get("native_basis") for r in result["rows"]),
+            "Catalog basis must not be erased: use catalog-first ATH and restore RMS in Norma; priced JSON/CSV remains available")
     require(all(dec(result["policy"][k])==0 for k in ("kz","kp","z","vat")),
             "Priced ATH writer presently qualified for direct-only trial; use report for markups")
     require(all(r["status"]=="PRICED_RMS" for r in result["rows"]),"Full-work prices require a different native position contract")
@@ -241,6 +243,7 @@ def main():
     a=s.add_parser("observe-ath");a.add_argument("--ath",type=Path,required=True);a.add_argument("--output",type=Path,required=True)
     b=s.add_parser("price");b.add_argument("--job",type=Path,required=True);b.add_argument("--prices",type=Path,required=True)
     b.add_argument("--json",type=Path,required=True);b.add_argument("--csv",type=Path,required=True);b.add_argument("--ath",type=Path)
+    b.add_argument("--allow-individual-ath",action="store_true",help="Explicit non-catalog trial only; never strips an existing basis")
     args=p.parse_args()
     if args.cmd=="observe-ath":
         r=native_observations(args.ath)
@@ -249,6 +252,7 @@ def main():
     r=calculate(load(args.job),load(args.prices))
     r["input_hashes"]={"job":sha(args.job),"prices":sha(args.prices)}
     if args.ath:
+        require(args.allow_individual_ath,"Independent ATH is opt-in; catalog-first handoff is the default")
         require(args.ath.name.startswith("PROBA_PRICED_") and args.ath.suffix.lower()==".ath","Use PROBA_PRICED_*.ath")
         data=ath_price_draft(r,"OPERIS - PROBA WYCENY")
         r["ath_acceptance"]="REQUIRED"
@@ -262,8 +266,8 @@ def main():
                 with path.open("x",encoding="utf-8") as f:json.dump(r,f,ensure_ascii=False,indent=2,default=str)
             elif path==args.csv:
                 with path.open("x",encoding="utf-8-sig",newline="") as f:
-                    w=csv.writer(f,delimiter=";");w.writerow(["id","opis","jm","ilość","status","netto","uwagi"])
-                    for row in r["rows"]:w.writerow([row["id"],row["description"],row["unit"],row["quantity"],row["status"],row["net"],row.get("reason","")])
+                    w=csv.writer(f,delimiter=";");w.writerow(["id","opis","jm","ilość","status","netto","uwagi","podstawa_katalogowa"])
+                    for row in r["rows"]:w.writerow([row["id"],row["description"],row["unit"],row["quantity"],row["status"],row["net"],row.get("reason",""),json.dumps(row["native_basis"],ensure_ascii=False) if row.get("native_basis") else ""])
             else:
                 with path.open("xb") as f:f.write(data)
     except BaseException:
