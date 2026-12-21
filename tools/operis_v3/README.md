@@ -28,8 +28,7 @@ PDF and records any missing scope (e.g. trench cross-section or cable variant).
 All catalog families enter ranking. FTS exact/AND/prefix routes improve recall;
 unit alias mb -> m is not a scale conversion. A ranked candidate is not a
 verified engineering match. Explicit diameter, material, action and cable
-conflicts remain blocked. Complex/ambiguous catalog variants are not promoted
-to a native basis without the existing qualification rules.
+conflicts remain blocked. Complex/ambiguous catalog variants are not treated as resolved. A narrowly qualified, unique index basis with supported native flags can be preserved as INFERRED_BASIS_NATIVE_REVIEW, explicitly incomplete; its native questions/criteria/RMS variant must be resolved in Norma. No guessed column, variant answer or norm is serialized.
 
 1. Restore the private enriched index from the owner-provided archive, verify
    its SHA-256 against its manifest, and keep it outside Git. The diagnostic
@@ -42,7 +41,9 @@ to a native basis without the existing qualification rules.
    Review the proposals as the agent. Unique exact or strongly separated
    lexical matches may be proposed; do not treat scores as probabilities.
    Resolve remaining rows using alternate catalog search and exact IDs with
-   engineering reasons, or defer visibly. Exact native evidence can be supplied
+   engineering reasons, or defer visibly. For a uniquely identified pending
+   native variant use action native_review with confirm_native_review=true
+   and a reason; the output must remain PROBA_INCOMPLETE_*.ath. Exact native evidence can be supplied
    via the existing paired probe/restored options to prepare and draft.
 5. Run `python -m estimate.agent_draft draft --pdf JOB.pdf --transcription ledger.json --index catalog_index.sqlite --permission permission.json --review review.json --decisions choices.json --output PROBA_INCOMPLETE_JOB.ath --report handoff.json`.
    The draft preserves all quantities and native basis identities. The agent
