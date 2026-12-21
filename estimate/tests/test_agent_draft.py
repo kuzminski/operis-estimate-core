@@ -79,7 +79,7 @@ class AgentDraftTests(unittest.TestCase):
             self.assertEqual(native_evidence(a,b)[1]["matched_bases"],0)
 
     def test_never_silent_quantity_or_unit_changes(self):
-        for v in ("-1","1.234,56","1e3","unknown",1):
+        for v in ("-1","1.234,56","1e3","unknown","1 2","12 34",1):
             with self.assertRaises(ValueError): qty(v)
         review=self.review()
         review["items"][1]["unit_mapping"]=None
@@ -94,3 +94,14 @@ class AgentDraftTests(unittest.TestCase):
         with self.assertRaises(ValueError): render_draft(self.db,review,decisions,"TEST",{})
         decisions["choices"][review["items"][0]["id"]]["confirm_basis_change"]=True
         self.assertEqual(render_draft(self.db,review,decisions,"TEST",{})[1]["counts"]["CATALOG_DRAFT"],1)
+
+    def test_explicit_diameter_and_install_remove_conflict(self):
+        from estimate.agent_draft import diameters
+        self.assertEqual(diameters("rura o śr. zewnętrznej 63 mm, ścianka 4 mm"),{"63"})
+        self.assertEqual(diameters("armatura DN: 80"),{"80"})
+        self.assertEqual(diameters("podsypka grubość 150 mm"),set())
+        review=self.review()
+        review["items"][0]["description"]="demontaż rury PE DN 90"
+        self.db.execute("UPDATE entries SET description='montaż rury PE DN 90' WHERE id='a'")
+        with self.assertRaises(ValueError): render_draft(self.db,review,self.decisions(review),"TEST",{})
+        self.assertEqual(qty("1 234,50"),"1234.50")

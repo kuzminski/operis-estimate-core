@@ -1,0 +1,69 @@
+"""Synthetic real PDF -> reviewed ledger -> CLI mixed ATH, no commercial data."""
+import hashlib
+import json
+import sqlite3
+import tempfile
+import unittest
+import subprocess
+import sys
+from pathlib import Path
+from pypdf import PdfWriter
+from pypdf.generic import NameObject, DictionaryObject, DecodedStreamObject
+from estimate import agent_core as core
+
+
+class PDFDraftSmoke(unittest.TestCase):
+    def test_cli_mixed_pdf(self):
+        with tempfile.TemporaryDirectory() as root:
+            p=Path(root); pdf=p/"boq.pdf"; index=p/"index.db"; permit=p/"permission.json"
+            w=PdfWriter()
+            page=w.add_blank_page(width=400,height=400)
+            st=DecodedStreamObject()
+            st.set_data(b"BT /F1 12 Tf 25 350 Td (1. Pipe PE DN 90 2.50 m) Tj 0 -18 Td (2. Special valve 1 szt) Tj ET")
+            font=DictionaryObject({NameObject("/Type"):NameObject("/Font"),NameObject("/Subtype"):NameObject("/Type1"),NameObject("/BaseFont"):NameObject("/Helvetica")})
+            page[NameObject("/Resources")]=DictionaryObject({NameObject("/Font"):DictionaryObject({NameObject("/F1"):font})})
+            page[NameObject("/Contents")]=w._add_object(st)
+            w.write(pdf)
+            permission=dict(catalog_sha256="a"*64,units_sha256="b"*64,license_basis="synthetic",permitted_use="test only",matching=True,export=True)
+            permit.write_text(json.dumps(permission),encoding="utf-8")
+            with sqlite3.connect(index) as db:
+                db.executescript("""CREATE TABLE meta(value TEXT);
+                    CREATE TABLE entries(id,code,code_key,edition,description,raw_unit,unit_key,unit_code,status);
+                    CREATE VIRTUAL TABLE search USING fts5(id UNINDEXED,description);
+                    INSERT INTO entries VALUES ('a','KNR 9-99 9999-01','knr 9-99 9999-01','TEST','Pipe PE DN 90','m','m','040','CATALOG_REVIEW');
+                    INSERT INTO entries VALUES ('b','KNR 9-99 9999-02','knr 9-99 9999-02','TEST','Special valve','szt','szt','020','NATIVE_VARIANT_REQUIRED');
+                    INSERT INTO search VALUES ('a','pipe pe dn 90'),('b','special valve');
+                """)
+                db.execute("INSERT INTO meta VALUES (?)",(json.dumps(dict(schema=1,catalog_sha256="a"*64,units_sha256="b"*64,permission=permission)),))
+            def run(*args):
+                cp=subprocess.run([sys.executable,"-m","estimate.agent_draft",*map(str,args)],capture_output=True,text=True,timeout=60)
+                self.assertEqual(cp.returncode,0,cp.stderr+cp.stdout)
+                return cp.stdout
+            inspection=p/"inspection.json"
+            run("inspect-pdf","--pdf",pdf,"--output",inspection)
+            ins=json.loads(inspection.read_text(encoding="utf-8"))
+            self.assertIn("Pipe PE DN 90",ins["pages"][0]["layout_text"])
+            ledger=p/"transcription.json"
+            ledger.write_text(json.dumps(dict(pdf_sha256=ins["pdf_sha256"],author="synthetic agent",
+                pages=[dict(page=1,disposition="positions",expected_rows=2,reason="synthetic source verified",
+                    rows=[dict(locator="line 1",position="1",description="Pipe PE DN 90",unit="m",quantity="2.50"),
+                          dict(locator="line 2",position="2",description="Special valve",unit="szt",quantity="1")])])),encoding="utf-8")
+            review=p/"review.json"
+            context=["--pdf",pdf,"--transcription",ledger,"--index",index,"--permission",permit,"--review",review]
+            run("prepare",*context)
+            rev=json.loads(review.read_text(encoding="utf-8"))
+            self.assertEqual(len(rev["items"]),2)
+            a,b=rev["items"]
+            self.assertTrue(a["candidates"][0]["draft_eligible"])
+            decisions=p/"decisions.json"
+            decisions.write_text(json.dumps(dict(author="agent",review_sha256=hashlib.sha256(core.canonical(rev)).hexdigest(),
+                choices={a["id"]:dict(action="select",candidate_id="a",reason="synthetic exact match"),
+                         b["id"]:dict(action="defer",candidate_id="b",reason="native variant not qualified")})),encoding="utf-8")
+            out=p/"PROBA_INCOMPLETE_test.ath"; report=p/"report.json"
+            run("draft",*context,"--decisions",decisions,"--output",out,"--report",report)
+            rr=json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(rr["input_positions"],rr["output_positions"])
+            self.assertEqual(rr["counts"],{"CATALOG_DRAFT":1,"NATIVE_REFERENCE_DRAFT":0,"UNRESOLVED_PLACEHOLDER":1})
+            self.assertEqual(rr["ath_sha256"],core.digest(out))
+            self.assertEqual(out.read_bytes().count(b"[POZYCJA]"),2)
+            self.assertNotIn(b"[RMS",out.read_bytes())

@@ -6,6 +6,9 @@ on:
       - 'estimate/tests/test_agent_core.py'
       - 'estimate/agent_draft.py'
       - 'estimate/tests/test_agent_draft.py'
+      - 'estimate/tests/test_agent_pdf_smoke.py'
+      - 'estimate/parsers.py'
+      - 'requirements.txt'
       - '.github/workflows/agent-core.yml'
   workflow_dispatch:
 permissions:
@@ -19,3 +22,13 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m unittest -v estimate.tests.test_agent_core estimate.tests.test_agent_draft
+
+  pdf-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest -v estimate.tests.test_agent_pdf_smoke

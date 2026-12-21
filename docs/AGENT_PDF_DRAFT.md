@@ -66,3 +66,5 @@ Synthetic tests cover coverage ledger, mixed rows, unsupported candidate, exact
 native-reference evidence and dangling RMS, quantity/unit preservation, stale
 review, basis change confirmation. Real PDF and mixed ATH Windows acceptance
 remain separate. No assumption of external-user product readiness.
+
+Second-pass refinements: include layout-preserving PDF text for unruled tables; reject invalid grouping of quantity digits; cache native units; separate explicit diameter signals from thickness; reject explicit install/remove conflicts; retain raw transcribed source description. Added a synthetic CLI smoke test using an actual PDF, private synthetic index and mixed ATH/report. The test is not a native Norma acceptance test.

@@ -37,7 +37,10 @@ def clean_field(value):
 def qty(value):
     if not isinstance(value, str):
         raise ValueError("Quantity must be a verbatim decimal string")
-    s = value.strip().replace("\u00a0","").replace("\u202f","").replace("−","-").replace(" ","")
+    s = value.strip().replace("\u00a0"," ").replace("\u202f"," ").replace("−","-")
+    if " " in s and not re.fullmatch(r"[+-]?\d{1,3}(?: \d{3})+(?:[.,]\d{1,12})?",s):
+        raise ValueError("Invalid grouping of quantity digits")
+    s = s.replace(" ","")
     if not re.fullmatch(r"[+-]?\d+(?:[.,]\d{1,12})?", s) or len(s)>40:
         raise ValueError("Ambiguous/unsupported quantity; transcribe final measured amount")
     try:
@@ -66,7 +69,10 @@ def pdf_info(path, include_text=False):
             raw=page.extract_text() or ""
             if len(raw)>100000:
                 raise ValueError("Page text exceeds inspection bound")
-            p.update(text=raw,text_present=bool(raw.strip()))
+            layout=page.extract_text(extraction_mode="layout") or ""
+            if len(layout)>150000:
+                raise ValueError("Page layout text exceeds inspection bound")
+            p.update(text=raw,layout_text=layout,text_present=bool(raw.strip()))
         pages.append(p)
     if core.digest(path)!=h:
         raise ValueError("PDF changed during inspection")
@@ -122,7 +128,7 @@ def transcribe(ledger, info):
             q=qty(row.get("quantity"))
             rid=hashlib.sha256(f"{info['pdf_sha256']}:{pn}:{locator}".encode()).hexdigest()[:20]
             items.append(dict(id=rid,page=pn,locator=locator,source_position=pos,
-                              description=desc,unit=unit,quantity=q,source_quantity=row["quantity"],
+                              description=desc,source_description=row["description"],unit=unit,quantity=q,source_quantity=row["quantity"],
                               basis_code=basis,basis_edition=edition,match_status="REVIEW"))
             if len(items)>MAX_ROWS:
                 raise ValueError("Too many rows")
@@ -151,6 +157,8 @@ def base_key(c):
 def native_rows(path):
     """Read only position identity and RMS reference topology; never norm values or prices."""
     text=Path(path).read_bytes().decode("cp1250")
+    if not text.startswith("[KOSZTORYS ATHENASOFT]"):
+        raise ValueError("Unsupported native reference header")
     sections=re.split(r"(?m)^\s*?(-?)\[([^\]\r\n]+)\][ \t]*\r?$",text)
     masters=set(); rows=[]; current=None
     for i in range(1,len(sections)-2,3):
@@ -166,7 +174,7 @@ def native_rows(path):
         elif name=="POZYCJA":
             p=d.get("pd","").split("\t"); u=d.get("jm","").split("\t")
             current=None
-            if len(p)==7 and len(u)==2 and p[6]=="1" and not p[5] and core.BASIS.fullmatch(p[1]+" "+p[2]):
+            if len(p)==7 and len(u)==2 and p[6]=="1" and not p[5] and p[0] and p[2]==p[3]+" "+p[4] and core.BASIS.fullmatch(p[1]+" "+p[2]) and re.fullmatch(r"\d{3}",u[1]):
                 c=dict(code=p[1]+" "+p[2],edition=p[0],raw_unit=u[0],unit_code=u[1])
                 current=dict(key=base_key(c),pd5=d.get("pd5","").split("\t"),id=d.get("id",""),links=[])
                 rows.append(current)
@@ -204,12 +212,19 @@ def unit_for(db,row):
     return dict(raw_unit=r["raw_unit"],unit_code=r["unit_code"])
 
 
+def diameters(text):
+    s=core.norm(text).replace(",",".")
+    # Avoid confusing thickness or length in mm with a pipe diameter.
+    # This is deliberately not a range/nominal-to-outer conversion engine.
+    return set(re.findall(r"(?:\bdn\b|\bfi\b|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn)[a-z]*\.?\s*)?(?:[:=]\s*)?(\d+(?:\.\d+)?)",s))
+
+
 def assess(db,c,row,evidence):
     x=dict(c)
     status=x["status"]
     x["catalog_status"]=status
     # Keep catalog qualification and engineering warnings separate.
-    a=core.dimensions(row["description"]); b=core.dimensions(x["description"])
+    a=diameters(row["description"]); b=diameters(x["description"])
     x["dimension_conflict"]=bool(a and b and a.isdisjoint(b))
     x["dimension_unconfirmed"]=bool(a and not b)
     groups=(
@@ -221,6 +236,14 @@ def assess(db,c,row,evidence):
         return {i for i,g in enumerate(groups) if w.intersection(g)}
     am,bm=materials(row["description"]),materials(x["description"])
     x["material_conflict"]=bool(am and bm and am.isdisjoint(bm))
+    def action(s):
+        w=core.words(s)
+        a=set()
+        if any(t.startswith(("demontaz","rozbiork")) for t in w): a.add("remove")
+        if any(t.startswith(("montaz","zamontow","ukladan")) for t in w): a.add("install")
+        return a
+    aa,ba=action(row["description"]),action(x["description"])
+    x["action_conflict"]=bool(aa and ba and aa.isdisjoint(ba))
     exact=core.BASIS.fullmatch(x["code"])
     same_unit=core.unit(row["unit"])==core.unit(x["raw_unit"])
     duplicates=db.execute("SELECT count(*) FROM entries WHERE code_key=? AND edition=? AND unit_key=?",
@@ -230,7 +253,7 @@ def assess(db,c,row,evidence):
     x["draft_eligible"]=bool(exact and same_unit and x["edition"] and x["description"] and
         re.fullmatch(r"\d{3}",str(x["unit_code"])) and duplicates==1 and
         (status=="CATALOG_REVIEW" or (status=="NATIVE_VARIANT_REQUIRED" and native)) and
-        not x["dimension_conflict"] and not x["material_conflict"])
+        not x["dimension_conflict"] and not x["material_conflict"] and not x["action_conflict"])
     x["needs_dimension_confirmation"]=x["dimension_unconfirmed"]
     return x
 
@@ -252,19 +275,24 @@ def lookup_rows(db,row,evidence,limit=20):
 
 def prepare(index,pdf,ledger_path,permit,probe=None,restored=None):
     info=pdf_info(pdf)
+    lh=core.digest(ledger_path)
     ledger=read_json(ledger_path)
     items,audit=transcribe(ledger,info)
     ih=core.digest(index)
     evidence,proof=native_evidence(probe,restored)
     with closing(core.ro(index)) as db:
         open_meta(db,permit)
+        units_cache={}
         for row in items:
-            row["unit_mapping"]=unit_for(db,row)
+            key=core.unit(row["unit"])
+            if key not in units_cache:
+                units_cache[key]=unit_for(db,row)
+            row["unit_mapping"]=units_cache[key]
             row["candidates"]=lookup_rows(db,row,evidence)
-    if ih!=core.digest(index) or info["pdf_sha256"]!=core.digest(pdf):
+    if ih!=core.digest(index) or info["pdf_sha256"]!=core.digest(pdf) or lh!=core.digest(ledger_path):
         raise ValueError("Input/index changed")
     return dict(schema=SCHEMA,pdf_sha256=info["pdf_sha256"],index_sha256=ih,
-                transcription_sha256=core.digest(ledger_path),coverage=audit,
+                transcription_sha256=lh,coverage=audit,
                 native_reference=proof,items=items,prices_included=0,norms_verified=0)
 
 
@@ -327,7 +355,7 @@ def render_draft(db,review,decisions,title,evidence):
                 "jm="+core.field(u["raw_unit"])+"\t"+u["unit_code"],"",
                 "[PRZEDMIAR]","wo="+q+"\t1\t"+q,""]
         report.append(dict(ath_position=i,row_id=row["id"],page=row["page"],locator=row["locator"],
-            source_position=row["source_position"],description=row["description"],source_unit=row["unit"],
+            source_position=row["source_position"],description=row["description"],source_description=row["source_description"],source_unit=row["unit"],
             source_quantity=row["source_quantity"],quantity=row["quantity"],source_basis=row["basis_code"],
             native_unit=u,status=x["status"],candidate=x["candidate"],reason=x["reason"]))
     data=("\r\n".join(lines)+"\r\n").encode("cp1250",errors="strict")
