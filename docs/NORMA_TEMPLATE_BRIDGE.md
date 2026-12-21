@@ -42,8 +42,10 @@ an official native estimate. To test the sparse experimental ATH writer,
 use --ath-probe PATH_TO_PROBA_JOB.ath on a separate small test file, all
 rows explicitly selected from eligible historical donors. The writer emits
 observed basis fields and native unit codes, no RMS, no prices, no fake
-Norma producer identity, no invented checksum. It has NOT been opened in
-Norma. Do not call it a verified ATH or attempt to bypass import validation.
+Norma producer identity, no invented checksum. A three-position probe opened successfully in the owner's Norma STANDARD
+on 2026-12-21; catalog RMS restoration was observed. This is a limited
+manual proof of concept, not general format validation. Do not bypass
+import validation.
 Do not implement ATH2 writing without resolving the permission notice
 observed in the supplied export. Final KST must be saved by licensed Norma.
 
@@ -59,8 +61,8 @@ observed in the supplied export. Final KST must be saved by licensed Norma.
   confirm RMS against reference, save/reopen, then price in Norma.
 - Evaluate actual candidate precision on an independently reviewed set
   (no overlap score is proof). Expand historical corpus as needed.
-- Freeze further implementation until the native round-trip result
-  determines the next change.
+- Prioritize integrating the price-free ATH handoff and improving catalog
+  column selection. Full native save/reopen remains an acceptance gate.
 
 Manufacturer FAQ on CSV import:
 https://ath.pl/pl-pl/pomoc/faq/id/2871/key/jak-zaimportowac-przedmiar-z-excela
@@ -75,3 +77,20 @@ Private input derived from the previously generated 31-position SUW ATH
 26 rows got historical lexical candidates, 12 had top donor overlap >=0.1;
 all 31 got table hints. No adjudicated engineering accuracy, no verified
 norms, no prices. The data remained outside Git.
+
+## Owner acceptance evidence — 2026-12-21
+
+- Owner screenshots show all three positions of PROBA_OPERIS_NORMA.ath
+  opened in Norma STANDARD with descriptions, bases, units and quantities.
+- After catalog RMS restoration, the second screenshot shows populated
+  resource rows and consistent quantity multiplication for positions 1 and 2.
+  Owner reports success; RMS for position 3 is outside the visible viewport.
+- Price-free template import and catalog enrichment: manual PoC PASS for
+  visible positions. No independent execution, exact installed build,
+  batch restoration scope, or native save/reopen evidence yet.
+- Keep Norma as the authority for original RMS and pricing; historical
+  donors are search evidence, not the normative calculation engine.
+- Next: save as native KST, reopen, export ATH from Norma if supported,
+  compare all positions and resource rows. Then test a mixed real BOQ,
+  including unresolved bases and analogies. Do not silently drop any item.
+- Do not commit the owner's screenshots or private catalog/resource data.
