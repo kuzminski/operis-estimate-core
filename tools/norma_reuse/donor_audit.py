@@ -13,7 +13,7 @@ def clean(value):
     return ' '.join(str(value or '').split())
 
 
-def audit(path, review_path=None):
+def audit(path, review_path=None, *, include_candidates=False):
     path = Path(path).resolve(strict=True)
     if review_path is not None and Path(review_path).resolve() == path:
         raise ValueError('Output cannot overwrite source')
@@ -83,13 +83,19 @@ def audit(path, review_path=None):
                 writer.writerow((safe(f'{kind} {catalog} {position}'), safe(edition), safe(unit), len(members), len({sig for _, sig in members}), status, safe(locator)))
     with path.open('rb') as source:
         digest = hashlib.file_digest(source, 'sha256').hexdigest()
-    return {'source_sha256': digest,
+    result = {'source_sha256': digest,
             'estimates': len(estimates), 'positions': len(positions), 'rms_links': len(links),
             'excluded_source_pairs': len(excluded), 'dangling_or_ambiguous_links': dangling,
             'excluded_positions': dict(sorted(reasons.items())),
             'candidate_groups': len(rows), 'candidate_observations': sum(len(m) for _, m, _ in rows),
             'candidate_status': dict(Counter(status for _, _, status in rows)),
             'normative_verified': 0, 'prices_imported': 0}
+    if include_candidates:
+        result['candidates'] = [dict(kind=g[0], catalog=g[1], position=g[2], edition=g[3], unit=g[4],
+            unit_raw=members[0][0]['unit_raw'], description=clean(members[0][0]['description']),
+            status=status, locator=';'.join(f"{p['pair_id']}:{p['position_id']}" for p, _ in members))
+            for g, members, status in rows]
+    return result
 
 
 def main():
