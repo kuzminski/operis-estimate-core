@@ -1,5 +1,7 @@
 # OPERIS Estimate Core
 
+**V2 (agent-first, phase 1):** [CLI and private data workflow](docs/AGENT_FIRST_V2.md). The older Django screens remain available as legacy; the new price-free headless workflow is independent of OPERIS Main.
+
 Minimalna aplikacja przeglądarkowa Django dla dwóch kont operatora. Serwer odczytuje PDF z warstwą tekstową, XLSX i tabelaryczny CSV, zapisuje wynik w rewizji, pokazuje sugestie dopasowania, wycenia wyłącznie pozycje z dozwolonym dowodem ceny i generuje arkusz kontroli.
 
 ## Stan demonstracji

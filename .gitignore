@@ -32,3 +32,20 @@ staticfiles/
 *.zip
 *.dll
 *.exe
+
+# Private native catalog sources and agent run artifacts
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.bin
+*.ath
+*.ATH
+*.kstx
+*.KSTX
+*.prdx
+*.PRDX
+*permission.json
+*review.json
+*decisions.json
+private_data/
