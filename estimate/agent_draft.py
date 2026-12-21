@@ -7,6 +7,7 @@ from contextlib import closing
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from estimate import agent_core as core
+from estimate.agent_catalog_enrichment import FLAG_ORDER, SOURCE_BASIS_MASK
 
 SCHEMA = 1
 MAX_PAGES = 100
@@ -203,13 +204,31 @@ def native_evidence(probe, restored):
                          scope="OBSERVED_NATIVE_RESTORE_ONLY")
 
 
+def has_table(db,name):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone())
+
+
 def unit_for(db,row):
-    result=db.execute("SELECT DISTINCT raw_unit,unit_code FROM entries WHERE unit_key=? AND unit_code<>'' ORDER BY raw_unit",(core.unit(row["unit"]),)).fetchall()
+    key=core.unit(row["unit"])
+    if has_table(db,"native_units"):
+        # Exact native dictionary, then unique normalized spelling. No scale
+        # conversion. The one explicit Polish abbreviation is source-observed.
+        result=db.execute("SELECT raw_unit,unit_code FROM native_units WHERE raw_unit=? ORDER BY unit_code",(row["unit"],)).fetchall()
+        basis="NATIVE_DICTIONARY_EXACT"
+        if not result:
+            result=db.execute("SELECT raw_unit,unit_code FROM native_units WHERE unit_key=? ORDER BY raw_unit",(key,)).fetchall()
+            basis="NATIVE_DICTIONARY_NORMALIZED"
+        if not result and key=="prob.":
+            result=db.execute("SELECT raw_unit,unit_code FROM native_units WHERE unit_key='proba' ORDER BY raw_unit").fetchall()
+            basis="NATIVE_DICTIONARY_ABBREVIATION_PROB"
+    else:
+        result=db.execute("SELECT DISTINCT raw_unit,unit_code FROM entries WHERE unit_key=? AND unit_code<>'' ORDER BY raw_unit",(key,)).fetchall()
+        basis="CATALOG_INDEX_UNIT"
     codes={str(r["unit_code"]) for r in result}
     if len(codes)!=1 or not re.fullmatch(r"\d{3}",next(iter(codes))):
         return None
     r=next((x for x in result if x["raw_unit"]==row["unit"]),result[0])
-    return dict(raw_unit=r["raw_unit"],unit_code=r["unit_code"])
+    return dict(raw_unit=r["raw_unit"],unit_code=r["unit_code"],evidence=basis)
 
 
 def diameters(text):
@@ -245,16 +264,38 @@ def assess(db,c,row,evidence):
     aa,ba=action(row["description"]),action(x["description"])
     x["action_conflict"]=bool(aa and ba and aa.isdisjoint(ba))
     exact=core.BASIS.fullmatch(x["code"])
+    mapping=row["unit_mapping"] if "unit_mapping" in row else unit_for(db,row)
     same_unit=core.unit(row["unit"])==core.unit(x["raw_unit"])
+    compatible_unit=bool(mapping and same_unit and (not x["unit_code"] or str(x["unit_code"])==str(mapping["unit_code"])))
     duplicates=db.execute("SELECT count(*) FROM entries WHERE code_key=? AND edition=? AND unit_key=?",
                           (x["code_key"],x["edition"],x["unit_key"])).fetchone()[0]
     native=base_key(x) in evidence
     x["native_reference_position"]=evidence.get(base_key(x))
-    x["draft_eligible"]=bool(exact and same_unit and x["edition"] and x["description"] and
+    x["draft_eligible"]=bool(exact and compatible_unit and x["edition"] and x["description"] and
         re.fullmatch(r"\d{3}",str(x["unit_code"])) and duplicates==1 and
         (status=="CATALOG_REVIEW" or (status=="NATIVE_VARIANT_REQUIRED" and native)) and
         not x["dimension_conflict"] and not x["material_conflict"] and not x["action_conflict"])
     x["needs_dimension_confirmation"]=x["dimension_unconfirmed"]
+    x["native_flags"]=[]
+    x["source_basis_eligible"]=False
+    if has_table(db,"native_flags") and status=="NATIVE_VARIANT_REQUIRED":
+        f=db.execute("SELECT mask,root_match FROM native_flags WHERE id=?",(x["id"],)).fetchone()
+        if f:
+            mask=f["mask"]
+            x["native_flags"]=[k for i,k in enumerate(FLAG_ORDER) if mask & (1<<i)]
+            source_code=core.norm(row.get("basis_code"))
+            source_edition=row.get("basis_edition","")
+            matching=db.execute("SELECT edition FROM entries WHERE code_key=? AND unit_key=?",(x["code_key"],x["unit_key"])).fetchall()
+            matching_editions=[z["edition"] for z in matching if not source_edition or edition_key(z["edition"])==edition_key(source_edition)]
+            # Preserve a code printed in the source PDF, not an inferred variant.
+            # Only question/criterion/description/RMS variant dependencies may
+            # pass this distinct, explicitly incomplete draft state.
+            x["source_basis_eligible"]=bool(exact and compatible_unit and f["root_match"]==1 and
+                mask>0 and not mask & ~SOURCE_BASIS_MASK and duplicates==1 and len(matching_editions)==1 and
+                source_code==core.norm(x["code"]) and x["edition"] and x["description"] and
+                (not source_edition or edition_key(source_edition)==edition_key(x["edition"])) and
+                not any(s in core.norm(x["edition"]) for s in ("wycofan","nigdy nie zatwierdz")) and
+                not x["dimension_conflict"] and not x["material_conflict"] and not x["action_conflict"])
     return x
 
 
@@ -284,7 +325,7 @@ def prepare(index,pdf,ledger_path,permit,probe=None,restored=None):
         open_meta(db,permit)
         units_cache={}
         for row in items:
-            key=core.unit(row["unit"])
+            key=row["unit"]
             if key not in units_cache:
                 units_cache[key]=unit_for(db,row)
             row["unit_mapping"]=units_cache[key]
@@ -311,15 +352,18 @@ def choose(db,row,decision,evidence):
             hint=dict(code=c["code"],edition=c["edition"],id=c["id"],status=c["status"])
         return dict(pd="\t"*6+"0",pd5="\tKATSRC_UNDEF\t\t",unit=m,status="UNRESOLVED_PLACEHOLDER",
                     reason=reason,candidate=hint)
-    if action!="select":
-        raise ValueError("Decision action must be select or defer")
+    if action not in ("select","source_basis"):
+        raise ValueError("Decision action must be select, source_basis or defer")
     c=db.execute("SELECT * FROM entries WHERE id=?",(decision.get("candidate_id"),)).fetchone()
     if c is None:
         raise ValueError("Unknown candidate ID")
     x=assess(db,c,row,evidence)
-    if not x["draft_eligible"]:
+    if action=="source_basis":
+        if not x["source_basis_eligible"]:
+            raise ValueError("Exact source-basis native review not supported; defer: "+row["id"])
+    elif not x["draft_eligible"]:
         raise ValueError("Candidate blocked; defer or resolve with native evidence: "+row["id"])
-    if x["needs_dimension_confirmation"] and decision.get("confirm_dimension") is not True:
+    if action=="select" and x["needs_dimension_confirmation"] and decision.get("confirm_dimension") is not True:
         raise ValueError("Dimension not explicit in catalog description; confirm or defer")
     if row["basis_code"] and core.norm(row["basis_code"])!=core.norm(x["code"]) and decision.get("confirm_basis_change") is not True:
         raise ValueError("Original basis differs; confirm change or defer")
@@ -327,10 +371,13 @@ def choose(db,row,decision,evidence):
         raise ValueError("Original edition differs; confirm change or defer")
     kind,catalog,position=core.BASIS.fullmatch(x["code"]).groups()
     pd="\t".join((core.field(x["edition"]),kind,catalog+" "+position,catalog,position,"","1"))
-    return dict(pd=pd,pd5=None,unit=dict(raw_unit=x["raw_unit"],unit_code=x["unit_code"]),
-                status="NATIVE_REFERENCE_DRAFT" if x["native_reference_position"] is not None else "CATALOG_DRAFT",
+    native_pending=action=="source_basis"
+    native_unit=row["unit_mapping"] if native_pending else dict(raw_unit=x["raw_unit"],unit_code=x["unit_code"],evidence="EXACT_CATALOG_UNIT")
+    return dict(pd=pd,pd5=None,unit=native_unit,
+                status="SOURCE_BASIS_NATIVE_REVIEW" if native_pending else ("NATIVE_REFERENCE_DRAFT" if x["native_reference_position"] is not None else "CATALOG_DRAFT"),
                 reason=reason,candidate=dict(id=x["id"],code=x["code"],edition=x["edition"],
-                  catalog_status=x["catalog_status"],native_reference_position=x["native_reference_position"]))
+                  catalog_status=x["catalog_status"],native_flags=x["native_flags"],
+                  dimension_unconfirmed=x["dimension_unconfirmed"],native_reference_position=x["native_reference_position"]))
 
 
 def render_draft(db,review,decisions,title,evidence):
@@ -359,7 +406,7 @@ def render_draft(db,review,decisions,title,evidence):
             source_quantity=row["source_quantity"],quantity=row["quantity"],source_basis=row["basis_code"],
             native_unit=u,status=x["status"],candidate=x["candidate"],reason=x["reason"]))
     data=("\r\n".join(lines)+"\r\n").encode("cp1250",errors="strict")
-    counts={s:sum(r["status"]==s for r in report) for s in ("CATALOG_DRAFT","NATIVE_REFERENCE_DRAFT","UNRESOLVED_PLACEHOLDER")}
+    counts={s:sum(r["status"]==s for r in report) for s in ("CATALOG_DRAFT","NATIVE_REFERENCE_DRAFT","SOURCE_BASIS_NATIVE_REVIEW","UNRESOLVED_PLACEHOLDER")}
     return data,dict(review_sha256=review_hash,pdf_sha256=review["pdf_sha256"],index_sha256=review["index_sha256"],
                      ath_sha256=hashlib.sha256(data).hexdigest(),author=author,coverage=review["coverage"],
                      input_positions=len(review["items"]),output_positions=len(report),counts=counts,rows=report,
@@ -420,8 +467,8 @@ def main():
         data,report=render_draft(db,fresh,read_json(a.decisions),a.title,evidence)
     if core.digest(a.index)!=fresh["index_sha256"] or core.digest(a.pdf)!=fresh["pdf_sha256"] or core.digest(a.transcription)!=fresh["transcription_sha256"]:
         raise ValueError("Source changed during export")
-    if report["counts"]["UNRESOLVED_PLACEHOLDER"] and not a.output.name.startswith("PROBA_INCOMPLETE_"):
-        parser.error("Use PROBA_INCOMPLETE_*.ath when placeholders remain")
+    if (report["counts"]["UNRESOLVED_PLACEHOLDER"] or report["counts"]["SOURCE_BASIS_NATIVE_REVIEW"]) and not a.output.name.startswith("PROBA_INCOMPLETE_"):
+        parser.error("Use PROBA_INCOMPLETE_*.ath when unresolved or native-pending rows remain")
     # Keep paired output atomic from the caller's perspective, no overwrite.
     with a.output.open("xb") as f:
         try:

@@ -105,3 +105,30 @@ class AgentDraftTests(unittest.TestCase):
         self.db.execute("UPDATE entries SET description='montaż rury PE DN 90' WHERE id='a'")
         with self.assertRaises(ValueError): render_draft(self.db,review,self.decisions(review),"TEST",{})
         self.assertEqual(qty("1 234,50"),"1234.50")
+
+    def test_exact_printed_basis_pending_only_and_dictionary_abbreviation(self):
+        from estimate.agent_catalog_enrichment import SOURCE_BASIS_MASK
+        self.db.executescript("""
+            CREATE TABLE native_flags(id,mask,root_match);
+            CREATE TABLE native_units(raw_unit,unit_key,unit_code);
+            INSERT INTO native_units VALUES ('m','m','040'),('próba','proba','172');
+            UPDATE entries SET raw_unit='prób.',unit_key='prob.',unit_code='',description='Proba szczelnosci' WHERE id='b';
+        """)
+        self.db.execute("INSERT INTO native_flags VALUES ('b',?,1)",(SOURCE_BASIS_MASK,))
+        self.ledger["pages"][1]["rows"][0].update(description="Proba szczelnosci",unit="prób.",basis_code="KNR 9-99 9999-02")
+        review=self.review()
+        row=review["items"][0]
+        self.assertEqual(row["unit_mapping"]["unit_code"],"172")
+        self.assertEqual(row["unit_mapping"]["evidence"],"NATIVE_DICTIONARY_ABBREVIATION_PROB")
+        candidate=self.db.execute("SELECT * FROM entries WHERE id='b'").fetchone()
+        self.assertTrue(assess(self.db,candidate,row,{})["source_basis_eligible"])
+        decisions=self.decisions(review,"b")
+        decisions["choices"][row["id"]]["action"]="source_basis"
+        data,report=render_draft(self.db,review,decisions,"TEST",{})
+        self.assertIn("jm=próba\t172",data.decode("cp1250"))
+        self.assertEqual(report["counts"]["SOURCE_BASIS_NATIVE_REVIEW"],1)
+        self.assertFalse(assess(self.db,candidate,dict(row,basis_code=""),{})["source_basis_eligible"])
+        self.db.execute("UPDATE native_flags SET mask=mask|512 WHERE id='b'")
+        with self.assertRaises(ValueError): render_draft(self.db,review,decisions,"TEST",{})
+        self.db.execute("UPDATE native_flags SET mask=?,root_match=0 WHERE id='b'",(SOURCE_BASIS_MASK,))
+        with self.assertRaises(ValueError): render_draft(self.db,review,decisions,"TEST",{})

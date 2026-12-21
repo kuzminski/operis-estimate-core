@@ -68,3 +68,32 @@ review, basis change confirmation. Real PDF and mixed ATH Windows acceptance
 remain separate. No assumption of external-user product readiness.
 
 Second-pass refinements: include layout-preserving PDF text for unruled tables; reject invalid grouping of quantity digits; cache native units; separate explicit diameter signals from thickness; reject explicit install/remove conflicts; retain raw transcribed source description. Added a synthetic CLI smoke test using an actual PDF, private synthetic index and mixed ATH/report. The test is not a native Norma acceptance test.
+
+## Enriched diagnostic index and exact source-basis preservation
+The private V2 enriched index has one mask/root-check record per 215,960 catalog
+positions, plus 122 native dictionary unit records. Original index/source hashes
+and classification are checked; original source data unchanged. The enriched
+index is still unbound and must use the existing bind-index permission gate.
+The reproducible builder is:
+    python -m estimate.agent_catalog_enrichment --index private_data/old_index.sqlite --catalog private_data/katalogiS.db --units private_data/kartotekiS.db --output private_data/operis_catalog_index_v2_enriched.sqlite
+In the agent review, source_basis_eligible allows a separate action source_basis
+only when the PDF already prints the exact code, the edition/unit resolve
+unambiguously, the index is enriched, catalog root matches, and the dependency
+mask contains ONLY questions, criteria, description changes, or RMS variants.
+It remains SOURCE_BASIS_NATIVE_REVIEW, not a fully qualified norm selection.
+No variant answer, RMS or price is fabricated. Other dependency categories
+including locked catalogs, multipliers, alternate units, interpolation,
+calculators, parent/merged/variant identities remain blocked. An inferred code
+from the agent must still use select or defer; no blanket relaxation.
+Example decision: {"action":"source_basis","candidate_id":"<id>","reason":"Exact printed basis, native criteria to resolve in Norma"}.
+Native dictionary fallback resolves previously unindexed units. The observed
+abbreviation prób. -> próba (same measured unit, no scale conversion) is
+explicitly recorded; ambiguous units still block. All native-pending and
+unresolved rows require PROBA_INCOMPLETE_ filename and native operator review.
+Diagnostic example: a three-page, 40-position historical BOQ had 8 simple
+exact code/unit hits, 25 exact native-dependent hits with only the allowed
+flag categories, 4 without exact code/unit and 3 own/individual calculations.
+This is structural coverage only, not a validated cost estimate or an
+independent benchmark. The dictionary provides the native code for the one
+otherwise missing unit abbreviation. No real operational PDF export was
+performed without documented authorization.

@@ -5,6 +5,7 @@ on:
       - 'estimate/agent_core.py'
       - 'estimate/tests/test_agent_core.py'
       - 'estimate/agent_draft.py'
+      - 'estimate/agent_catalog_enrichment.py'
       - 'estimate/tests/test_agent_draft.py'
       - 'estimate/tests/test_agent_pdf_smoke.py'
       - 'estimate/parsers.py'
