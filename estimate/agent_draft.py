@@ -289,8 +289,10 @@ def assess(db,c,row,evidence):
     mapping=row["unit_mapping"] if "unit_mapping" in row else unit_for(db,row)
     same_unit=ranking.unit_key(row["unit"])==ranking.unit_key(x["raw_unit"])
     compatible_unit=bool(mapping and same_unit and (not x["unit_code"] or str(x["unit_code"])==str(mapping["unit_code"])))
-    duplicates=db.execute("SELECT count(*) FROM entries WHERE code_key=? AND edition=? AND unit_key=?",
-                          (x["code_key"],x["edition"],x["unit_key"])).fetchone()[0]
+    keys=ranking.unit_keys(x["raw_unit"])
+    key_slots=",".join("?" for _ in keys)
+    duplicates=db.execute("SELECT count(*) FROM entries WHERE code_key=? AND edition=? AND unit_key IN ("+key_slots+")",
+                          (x["code_key"],x["edition"],*keys)).fetchone()[0]
     native=base_key(x) in evidence
     x["native_reference_position"]=evidence.get(base_key(x))
     x["draft_eligible"]=bool(exact and compatible_unit and x["edition"] and x["description"] and
@@ -309,7 +311,7 @@ def assess(db,c,row,evidence):
             x["native_flags"]=[k for i,k in enumerate(FLAG_ORDER) if mask & (1<<i)]
             source_code=core.norm(row.get("basis_code"))
             source_edition=row.get("basis_edition","")
-            matching=db.execute("SELECT edition FROM entries WHERE code_key=? AND unit_key=?",(x["code_key"],x["unit_key"])).fetchall()
+            matching=db.execute("SELECT edition FROM entries WHERE code_key=? AND unit_key IN ("+key_slots+")",(x["code_key"],*keys)).fetchall()
             matching_editions=[z["edition"] for z in matching if not source_edition or edition_key(z["edition"])==edition_key(source_edition)]
             # Preserve a code printed in the source PDF, not an inferred variant.
             # Only question/criterion/description/RMS variant dependencies may
@@ -468,6 +470,7 @@ def main():
     propose=sub.add_parser("propose")
     propose.add_argument("--review",required=True,type=Path)
     propose.add_argument("--decisions",required=True,type=Path)
+    propose.add_argument("--allow-native-probe",action="store_true",help="Permit explicitly incomplete trial proposals for interpolation-dependent bases")
     ins=sub.add_parser("inspect-pdf")
     ins.add_argument("--pdf",required=True,type=Path); ins.add_argument("--output",required=True,type=Path)
     lookup=sub.add_parser("lookup")
@@ -484,7 +487,7 @@ def main():
             p.add_argument("--title",default="OPERIS - PROBA")
     a=parser.parse_args()
     if a.action=="propose":
-        decisions=ranking.propose_decisions(read_json(a.review))
+        decisions=ranking.propose_decisions(read_json(a.review),allow_native_probe=a.allow_native_probe)
         write_json(a.decisions,decisions)
         print(json.dumps({k:sum(c["action"]==k for c in decisions["choices"].values()) for k in ("select","source_basis","native_review","native_probe","defer")}))
         return
