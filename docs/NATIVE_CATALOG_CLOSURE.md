@@ -114,3 +114,23 @@ Git. Next owner check: change quantity, verify automatic recalculation, save
 a separate ATH and return it for identity/RMS/price read-back; then open the
 ten-position sparse catalog probe and restore RMS. Do not mark the complete
 Białęgi job or production writer as accepted on this evidence alone.
+
+
+## Owner quantity-change and native ATH save acceptance — 2026-12-22
+
+Owner changed the measured quantity of the priced neutral-RMS probe from 3.25
+to 10 m3, observed direct costs of PLN 58.88 and supplied the saved ATH.
+Read-back confirms identical position ID, pd/pd5 (KATSRC_KATAL), resource
+identities, both unit norms and unit prices. Both resource quantities and
+direct line totals reconcile. Native writer is STANDARD 5.17.400.5; its saved
+file contains a checksum section (not independently verified). Quantity
+editing, recalculation and saving therefore pass for this one-position scope.
+No native reopen or change of catalog column has yet been witnessed.
+
+The saved project records direct cost 58.88 and final cost 58.90: the latter
+equals 10 times the rounded unit price 5.89 (unrounded displayed direct unit
+5.888). This specific no-markup single-position path is now recognized by
+audit_native_pricing only when the project summary, position summary,
+component unit costs, quantity and rounded unit price reconcile exactly.
+No generic rounding tolerance or automatic extension to markup/multi-position
+estimates. Next gate: restore and save the separate ten-position catalog probe.
