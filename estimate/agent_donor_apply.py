@@ -144,12 +144,22 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
             require(not (set(overrides)&set(exclusions)),'Material cannot be excluded and overridden')
             require(not exclusions or mode=='SCENARIO_ANALOGY','Material exclusion requires scenario mode')
             for why in exclusions.values():clean(why)
+            factor=Decimal(1); joint_alias=False; geometry=False
             if t['unit_raw']!=o['unit_raw']:
                 require(mode=='SCENARIO_ANALOGY' and isinstance(conversion,dict),'Unit mismatch requires explicit scenario conversion')
-                require(conversion.get('from')==o['unit_raw'] and conversion.get('to')==t['unit_raw'] and conversion.get('factor')=='1', 'Only explicit 1:1 unit aliases supported')
-                # The only currently calibrated text aliases are the observed joint labels.
-                require((o['unit_raw'],t['unit_raw'])==('złącz.\t000','zlacze\t171'),'Unsupported unit alias')
+                require(conversion.get('from')==o['unit_raw'] and conversion.get('to')==t['unit_raw'],'Unit conversion identity mismatch')
                 clean(conversion['evidence'])
+                pair=(o['unit_raw'],t['unit_raw'])
+                factor=number(conversion['factor'])
+                joint_alias=pair==('złącz.\t000','zlacze\t171') and factor==1
+                geometry=pair==('m3\t060','m\t040') and 0<factor<=1 and conversion.get('kind')=='BEDDING_VOLUME_PER_LENGTH'
+                require(joint_alias or geometry,'Unsupported unit conversion')
+                if geometry:
+                    source=o['description'].casefold(); target_description=t['description'].casefold()
+                    require(('podsyp' in source or 'podłoż' in source) and ('piask' in target_description or 'podsyp' in target_description),'Geometry conversion is restricted to bedding')
+                    volume=number(conversion['target_volume_m3']); length=number(pos['fields']['ob'].split('\t')[0])
+                    require(volume==length*factor,'Geometry conversion does not reconcile to target quantity')
+                    clean(conversion['geometry_evidence'])
             else:
                 require(conversion is None,'Unnecessary unit conversion')
             require(not overrides or mode=='SCENARIO_ANALOGY','Material override requires scenario mode')
@@ -172,7 +182,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                     require(bool(res['base_refs']),'Cannot leave an empty percentage base')
             require(bool(resources),'Cannot remove all resources')
             require(set(overrides)<={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'},'Override is not an absolute material')
-            if conversion is not None:
+            if joint_alias:
                 require(set(overrides)=={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'} and bool(overrides), 'Joint alias requires explicit totals for all physical materials')
             require(set(replacements)<={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'},'Replacement is not an absolute material')
             # Require an explicit target quantity for every replaced material;
@@ -190,6 +200,10 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                     require((identity['name'],identity['resource_id'])!=(res['name'],res['resource_id']),'Unchanged replacement identity')
                     res['original_material_identity']={k:res[k] for k in ('name','resource_id','unit_raw')}
                     res.update(name=identity['name'],resource_id=identity['resource_id'],material_replacement=dict(identity,evidence=replacement['evidence']))
+                if geometry and res['kind']=='absolute' and res['ref'] not in overrides:
+                    require('unit_norm' in res,'Fixed material requires explicit quantity')
+                    res['original_unit_norm']=res['unit_norm']
+                    res['unit_norm']=format(number(res['unit_norm'])*factor,'f')
                 if res['ref'] in overrides:
                     override=overrides[res['ref']]; total=number(override['total'])
                     clean(override['evidence']); require(total>0,'Nonpositive material override')
