@@ -48,8 +48,10 @@ def role(text):
     s = folded(text)
     if re.search(r'\bnawierzch\w*|\bkostk\w*|\bchodnik\w*|\bpodbudow\w*|\bfiltracyjn\w*|\bzag[eę]szcz\w*',s):
         return None
-    if re.search(r'\bobsyp\w*',s):
+    if re.search(r'\bobsyp\w*',s) and not re.search(r'\bpodsyp\w*',s):
         return 'surround'
+    if re.search(r'\bobsyp\w*',s) and re.search(r'\bpodsyp\w*',s):
+        return None
     if re.search(r'\bpodsyp\w*',s) or (
         re.search(r'\bpodloz\w*',s) and re.search(r'\bkanal\w*|\brur\w*',s)):
         return 'bedding'
@@ -67,6 +69,8 @@ def extract(text):
         matches = list(re.finditer(THICK + LENGTH,s))
         if not matches:
             matches = list(re.finditer(r'\b(?:podsyp|obsyp)\w*\s*[:=]?\s*' + LENGTH,s))
+        if not matches and kind=='surround' and re.search(r'\b(?:ponad|ponda|nad)\s+(?:wierzch\w*|koron\w*|rur\w*)',s):
+            matches = list(re.finditer(LENGTH + r'\s+(?:ponad|ponda|nad)\s+(?:wierzch\w*|koron\w*|rur\w*)',s))
         parameter = 'bedding_thickness_m' if kind=='bedding' else (
             'cover_above_crown_m' if re.search(r'\b(?:ponad|ponda|nad)\s+(?:wierzch\w*|koron\w*|rur\w*)',s) else 'surround_thickness_m')
     elif kind=='excavate':
@@ -131,6 +135,12 @@ def resolve_one(text, parameter, observations):
                     votes={}, evidence=[], assumption=False)
     if parameter == 'soil_category':
         return dict(status='BOQ_REQUIRED', value=None, votes={}, evidence=[], assumption=False)
+    # A range, limit or ambiguous labelled dimension in the source is not an
+    # absent parameter. Never overwrite it with a historical default.
+    s=folded(text)
+    label=WIDTH if parameter=='trench_width_m' else THICK
+    if re.search(label,s) and re.search(r'\d',s):
+        return dict(status='BOQ_DIMENSION_REVIEW', value=None, votes={}, evidence=[], assumption=False)
     by_document = defaultdict(list)
     for row in observations:
         if cohort(parameter,text,row['description']):
@@ -143,6 +153,8 @@ def resolve_one(text, parameter, observations):
         values = {v for vs,_ in rows for v in vs}
         # One independent document hash = one vote. Mixed documents abstain.
         if len(values) != 1:
+            evidence.append(dict(source_sha256=sha,values=sorted(values,key=Decimal),mixed=True,
+                positions=[dict(pair_id=r['pair_id'],position_id=r['position_id'],description=r['description']) for _,r in rows]))
             continue
         value = next(iter(values))
         votes[value] += 1
@@ -151,7 +163,9 @@ def resolve_one(text, parameter, observations):
                             description=r['description']) for _,r in rows]))
     n = sum(votes.values())
     top = votes.most_common(1)
-    use = n>=MIN_DOCUMENTS and top and top[0][1]*2>n
+    # Mixed-document votes are abstentions, but still count against declaring
+    # a majority of all eligible documents with relevant observations.
+    use = n>=MIN_DOCUMENTS and bool(top) and top[0][1]*2>len(by_document)
     return dict(status='HISTORICAL_MAJORITY_SCENARIO' if use else 'NO_MAJORITY',
                 value=top[0][0] if use else None, assumption=bool(use),
                 votes=dict(votes), documents_with_evidence=len(by_document),
