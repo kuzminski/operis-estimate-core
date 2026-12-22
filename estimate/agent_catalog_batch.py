@@ -13,13 +13,23 @@ from estimate import agent_draft as draft
 from estimate import agent_catalog_rank as rank
 
 
-def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,title="OPERIS - katalogowa proba"):
+def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,title="OPERIS - katalogowa proba",auto=False,allow_native_probe=False):
     if not output.name.startswith("PROBA_INCOMPLETE_") or output.suffix.lower()!=".ath":
         raise ValueError("Use PROBA_INCOMPLETE_*.ath until native acceptance")
     if len({output.resolve(),report.resolve()})!=2 or output.exists() or report.exists():
         raise FileExistsError("Output and report must be distinct new paths")
     review=draft.prepare(index,pdf,ledger,permit,probe,restored)
-    plan_hash=core.digest(plan); p=draft.read_json(plan)
+    if auto:
+        if plan is not None:raise ValueError("Automatic plan must not override explicit plan")
+        proposed=rank.propose_decisions(review,allow_native_probe=allow_native_probe)
+        p=dict(author=proposed["author"],pdf_sha256=review["pdf_sha256"],
+            transcription_sha256=review["transcription_sha256"],choices={
+                str(row["page"])+":"+row["locator"]:proposed["choices"][row["id"]]
+                for row in review["items"]})
+        plan_hash=hashlib.sha256(core.canonical(p)).hexdigest()
+    else:
+        if plan is None:raise ValueError("Supply plan or --auto")
+        plan_hash=core.digest(plan);p=draft.read_json(plan)
     if p.get("pdf_sha256")!=review["pdf_sha256"] or p.get("transcription_sha256")!=review["transcription_sha256"]:
         raise ValueError("Plan belongs to a different source or ledger")
     if not isinstance(p.get("choices"),dict):
@@ -40,7 +50,7 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
     for f,k in ((index,"index_sha256"),(pdf,"pdf_sha256"),(ledger,"transcription_sha256")):
         if core.digest(f)!=review[k]:
             raise ValueError("Source changed during handoff")
-    if plan_hash!=core.digest(plan):
+    if not auto and plan_hash!=core.digest(plan):
         raise ValueError("Choice plan changed")
     rr["plan_sha256"]=plan_hash
     rr["coverage_by_source"]={}
@@ -51,6 +61,13 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
         for v in rr["coverage_by_source"].values())
     rr["source_rows"]=len(rr["coverage_by_source"])
     rr["native_acceptance"]="REQUIRED"
+    rr["automatic_plan"]=p if auto else None
+    rr["catalog_coverage"]=rr["fully_catalog_assigned_source_rows"]/rr["source_rows"]
+    rr["catalog_coverage_gate"]="PASS" if rr["catalog_coverage"]>=0.9 else "INCOMPLETE"
+    rr["unresolved_queue"]=[dict(ath_position=x["ath_position"],locator=x["locator"],
+        description=x["description"],reason=x["reason"],candidate=x["candidate"]) for x in rr["rows"]
+        if x["status"]=="UNRESOLVED_PLACEHOLDER"]
+    rr["delivery_state"]="CATALOG_RESTORE_REQUIRED" if rr["catalog_coverage_gate"]=="PASS" else "CATALOG_SELECTION_REQUIRED"
     with output.open("xb") as f:
         try: f.write(data)
         except Exception:
@@ -63,14 +80,18 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    for key in ("index","pdf","ledger","permission","plan","output","report"):
+    for key in ("index","pdf","ledger","permission","output","report"):
         parser.add_argument("--"+key,type=Path,required=True)
+    g=parser.add_mutually_exclusive_group(required=True)
+    g.add_argument("--plan",type=Path)
+    g.add_argument("--auto",action="store_true")
+    parser.add_argument("--allow-native-probe",action="store_true")
     parser.add_argument("--native-probe",type=Path)
     parser.add_argument("--native-restored",type=Path)
     parser.add_argument("--title",default="OPERIS - katalogowa proba")
     a=parser.parse_args()
     rr=run(a.index,a.pdf,a.ledger,a.permission,a.plan,a.output,a.report,
-           probe=a.native_probe,restored=a.native_restored,title=a.title)
+           probe=a.native_probe,restored=a.native_restored,title=a.title,auto=a.auto,allow_native_probe=a.allow_native_probe)
     print(json.dumps({k:rr[k] for k in ("counts","source_rows","fully_catalog_assigned_source_rows","native_acceptance")},ensure_ascii=False))
 
 
