@@ -131,10 +131,12 @@ def transcribe(ledger, info):
             rid=hashlib.sha256(f"{info['pdf_sha256']}:{pn}:{locator}".encode()).hexdigest()[:20]
             items.append(dict(id=rid,page=pn,locator=locator,source_position=pos,
                               description=desc,source_description=row["description"],unit=unit,quantity=q,source_quantity=row["quantity"],
-                              basis_code=basis,basis_edition=edition,match_status="REVIEW"))
+                              basis_code=basis,basis_edition=edition,match_status="REVIEW",
+                              **({"measurement":row["measurement"]} if ledger.get("measurement_schema")==1 and "measurement" in row else {})))
             if len(items)>MAX_ROWS:
                 raise ValueError("Too many rows")
-        audit.append(dict(page=pn,expected_rows=n,disposition=page["disposition"],reason=reason))
+        audit.append(dict(page=pn,expected_rows=n,disposition=page["disposition"],reason=reason,
+                          **({"source_expected_rows":page["source_expected_rows"]} if ledger.get("measurement_schema")==1 and "source_expected_rows" in page else {})))
     if not items:
         raise ValueError("No BOQ positions transcribed")
     return items,dict(author=author,pages=audit,coverage="DECLARED_NOT_INDEPENDENTLY_VERIFIED")
@@ -333,6 +335,11 @@ def prepare(index,pdf,ledger_path,permit,probe=None,restored=None):
     info=pdf_info(pdf)
     lh=core.digest(ledger_path)
     ledger=read_json(ledger_path)
+    # Derive from original source ledger on every prepare/export. Never trust
+    # a separately edited derived ledger.
+    if any("operations" in row for page in ledger["pages"] for row in page["rows"]):
+        from estimate.agent_measurement import expand_ledger
+        ledger=expand_ledger(ledger)
     items,audit=transcribe(ledger,info)
     ih=core.digest(index)
     evidence,proof=native_evidence(probe,restored)
@@ -425,7 +432,8 @@ def render_draft(db,review,decisions,title,evidence):
         report.append(dict(ath_position=i,row_id=row["id"],page=row["page"],locator=row["locator"],
             source_position=row["source_position"],description=row["description"],source_description=row["source_description"],source_unit=row["unit"],
             source_quantity=row["source_quantity"],quantity=row["quantity"],source_basis=row["basis_code"],
-            native_unit=u,status=x["status"],candidate=x["candidate"],reason=x["reason"]))
+            native_unit=u,status=x["status"],candidate=x["candidate"],reason=x["reason"],
+            **({"measurement":row["measurement"]} if "measurement" in row else {})))
     data=("\r\n".join(lines)+"\r\n").encode("cp1250",errors="strict")
     counts={s:sum(r["status"]==s for r in report) for s in ("CATALOG_DRAFT","NATIVE_REFERENCE_DRAFT","SOURCE_BASIS_NATIVE_REVIEW","INFERRED_BASIS_NATIVE_REVIEW","EXPERIMENTAL_NATIVE_PROBE","UNRESOLVED_PLACEHOLDER")}
     return data,dict(review_sha256=review_hash,pdf_sha256=review["pdf_sha256"],index_sha256=review["index_sha256"],
@@ -465,7 +473,7 @@ def main():
     if a.action=="propose":
         decisions=ranking.propose_decisions(read_json(a.review))
         write_json(a.decisions,decisions)
-        print(json.dumps({k:sum(c["action"]==k for c in decisions["choices"].values()) for k in ("select","source_basis","native_review","defer")}))
+        print(json.dumps({k:sum(c["action"]==k for c in decisions["choices"].values()) for k in ("select","source_basis","native_review","native_probe","defer")}))
         return
     if a.action=="inspect-pdf":
         write_json(a.output,inspect_pdf(a.pdf)); return
