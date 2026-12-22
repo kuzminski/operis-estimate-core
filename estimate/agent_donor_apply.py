@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from estimate.agent_donor_legacy import normalize, number, fields
+from estimate.agent_donor_legacy import normalize, number, fields, material_identity
 from estimate.agent_donor_v2 import digest, packet
 
 HEADER = re.compile(r'(?m)^\[([^\]\r\n]+)\][ \t]*\r?$')
@@ -136,6 +136,10 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
             conversion=choice.get('unit_conversion')
             overrides=choice.get('material_total_overrides',{})
             exclusions=choice.get('material_exclusions',{})
+            replacements=choice.get('material_replacements',{})
+            require(isinstance(replacements,dict),'Invalid material replacements')
+            require(not replacements or mode=='SCENARIO_ANALOGY','Material replacement requires scenario mode')
+            require(not set(replacements)&set(exclusions),'Cannot replace an excluded material')
             require(isinstance(overrides,dict) and isinstance(exclusions,dict),'Invalid material decisions')
             require(not (set(overrides)&set(exclusions)),'Material cannot be excluded and overridden')
             require(not exclusions or mode=='SCENARIO_ANALOGY','Material exclusion requires scenario mode')
@@ -170,7 +174,22 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
             require(set(overrides)<={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'},'Override is not an absolute material')
             if conversion is not None:
                 require(set(overrides)=={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'} and bool(overrides), 'Joint alias requires explicit totals for all physical materials')
+            require(set(replacements)<={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'},'Replacement is not an absolute material')
+            # Require an explicit target quantity for every replaced material;
+            # a different fitting/diameter may have a different requirement.
+            require(set(replacements)<=set(overrides),'Replacement requires explicit new material total')
             for res in resources:
+                if res['ref'] in replacements:
+                    replacement=replacements[res['ref']]
+                    clean(replacement['evidence'])
+                    hits=[x['observation'] for x in t['candidates'] if x['observation']['pair_id']==replacement['pair_id'] and x['observation']['position_id']==replacement['donor_position']]
+                    require(len(hits)==1,'Unknown replacement candidate')
+                    other=hits[0]; require(paths[other['source_sha256']],'Original replacement donor not available')
+                    identity=material_identity(paths[other['source_sha256']][0],other,replacement['rms_ref'])
+                    require(identity['unit_raw']==res['unit_raw'],'Replacement unit mismatch')
+                    require((identity['name'],identity['resource_id'])!=(res['name'],res['resource_id']),'Unchanged replacement identity')
+                    res['original_material_identity']={k:res[k] for k in ('name','resource_id','unit_raw')}
+                    res.update(name=identity['name'],resource_id=identity['resource_id'],material_replacement=dict(identity,evidence=replacement['evidence']))
                 if res['ref'] in overrides:
                     override=overrides[res['ref']]; total=number(override['total'])
                     clean(override['evidence']); require(total>0,'Nonpositive material override')
