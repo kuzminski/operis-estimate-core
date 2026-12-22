@@ -159,3 +159,32 @@ position reveals a material/function mismatch (a through valve in a check
 valve BOQ item); the proposed basis must be corrected before pricing. The
 five compaction quantities are scenario-only, not final measurements.
 No case data or commercial catalog content committed.
+
+
+## Owner multi-position pricing and markup calibration — 2026-12-22
+
+Owner supplied a native save after changing the labor and one equipment rate
+and configuring Kp/Kz/Z. All ten displayed KNR identifiers, measured quantities
+and existing 42 RMS links are retained, but all ten pd source flags change
+from 1 to 0 and pd5 from KATSRC_KATAL to KATSRC_UNDEF. One additional empty
+zero-quantity, zero-value material link/master appears. Cause and actual UI
+catalog editability are not established. Treat this as a failed native
+source-status preservation gate, not proof that prices alone cause the loss.
+Do not repair the marker mechanically or fabricate a native checksum.
+
+The actual native global-markup summary uses kz= and do= rows, rather than
+the earlier explicit na= representation. Position totals are rounded using
+rounded unit prices before global Kp and Z calculation. Observed Kp basis
+R+M+S and Z basis R+M+S+Kp(RMS), which differs from the intended R+S
+engineering pricing convention. All material rates are zero: the configured
+10% Kz and percentage-material monetary calculation remain uncalibrated.
+The new audit_native_global_pricing.py handles only this observed zero-material
+global RMS case, checks exact position and project reconciliation, and does
+not approve production pricing. audit_catalog_handoff now reports
+CATALOG_SOURCE_STATUS_LOST separately from CATALOG_BASIS_CHANGED.
+
+Isolation gate: start again from the restored price-free file, change only an
+existing RMS rate (no insertion, deletion, mode or markup change), save a
+separate ATH; then isolate markup configuration and a nonzero existing
+material rate in separate saves. Check native source flags and RMS identity
+after each step. No owner files, catalog data or project monetary data in Git.
