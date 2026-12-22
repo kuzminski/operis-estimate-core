@@ -12,7 +12,7 @@ import re
 from calendar import monthrange
 from datetime import date
 from pathlib import Path
-from legacy_dbf_prices import report, resolve
+from legacy_dbf_prices import report, resolve, norm
 from operis_pricing import dec, evidence, dateval, txt
 
 
@@ -76,6 +76,58 @@ def packet_from_report(source, profile):
 def prepare(ath,archive,profile):
     p=validate_profile(profile)
     return packet_from_report(report(ath,archive,p["folder"],p["period_suffix"],p["region"],limit=30),p)
+
+
+def propose(packet, rules=None):
+    """Produce evidence-ready suggestions, never an executable authorization.
+
+    Agent rules describe a BOQ/historical technology variant. Only one
+    compatible CM/CS row after filters is proposed; ambiguity stays open.
+    CP offers require the separate existing verification workflow.
+    """
+    if packet.get("schema")!="operis.price-packet.v1":
+        raise ValueError("Invalid price packet")
+    rules={} if rules is None else rules
+    if not isinstance(rules,dict):
+        raise ValueError("Invalid proposal rules")
+    rows={r["ref"]:r for r in packet["queue"]}
+    if len(rows)!=len(packet["queue"]) or set(rules)-set(rows):
+        raise ValueError("Unknown/duplicate proposal resource")
+    results=[]
+    for ref,row in rows.items():
+        rule=rules.get(ref)
+        status=row["status"]
+        item=dict(ref=ref,identity=row["identity"],state="REVIEW",proposal=None)
+        if status in ("PERCENT_DERIVED","OWNER_RATE_OR_BRANCH_REQUIRED"):
+            if rule is not None:raise ValueError("No rules for derived percent or owner labor")
+            item["state"]=status
+        else:
+            candidates=[c for c in row["candidates"] if c["table"] in ("CM","CS") and not c.get("dimension_unconfirmed")]
+            if rule is not None:
+                if not isinstance(rule,dict) or set(rule)-{"all_of","none_of","reason","technology_evidence"}:
+                    raise ValueError("Invalid variant rule")
+                reason=txt(rule["reason"]); evidence_text=txt(rule["technology_evidence"])
+                terms=rule.get("all_of"); forbidden=rule.get("none_of",[])
+                if not isinstance(terms,list) or not terms or not isinstance(forbidden,list):
+                    raise ValueError("Explicit variant terms required")
+                terms=[norm(txt(t)) for t in terms];forbidden=[norm(txt(t)) for t in forbidden]
+                candidates=[c for c in candidates if all(t in norm(c["name"]) for t in terms)
+                            and not any(t in norm(c["name"]) for t in forbidden)]
+                item.update(rule=rule)
+            elif status=="EXACT_REVIEW":
+                candidates=[c for c in candidates if c["quality"] in ("EXACT_CODE_NAME_UNIT","EXACT_CODE_COMPATIBLE")]
+            item["candidate_count"]=len(candidates)
+            if len(candidates)==1:
+                c=candidates[0]
+                item.update(state="UNIQUE_CANDIDATE_REVIEW",proposal=dict(locator=c["locator"],name=c["name"],
+                    table=c["table"],price=c["price"],quality=c["quality"],requires_source_authorization=True,
+                    requires_variant_review=True))
+            elif not candidates:item["state"]="NO_COMPATIBLE_PROPOSAL"
+            else:item["state"]="AMBIGUOUS_VARIANT"
+        results.append(item)
+    return dict(schema="operis.price-proposals.v1",packet_sha256=digest(packet),rows=results,
+                counts={s:sum(r["state"]==s for r in results) for s in sorted({r["state"] for r in results})},
+                prices_approved=0,production_approved=False)
 
 
 def compile_policy(packet, authorization, decisions):
@@ -167,6 +219,8 @@ def main():
     p=sub.add_parser("packet")
     for name in ("ath","archive","profile","output"):
         p.add_argument("--"+name,type=Path,required=True)
+    p=sub.add_parser("propose")
+    p.add_argument("--packet",type=Path,required=True);p.add_argument("--rules",type=Path);p.add_argument("--output",type=Path,required=True)
     p=sub.add_parser("resolve")
     for name in ("ath","archive","packet","authorization","decisions","book","library","report"):
         p.add_argument("--"+name,type=Path,required=True)
@@ -175,6 +229,10 @@ def main():
         obj=prepare(a.ath,a.archive,read(a.profile))
         write_outputs({a.output:obj})
         print(json.dumps(dict(packet_sha256=digest(obj),counts=obj["source"]["counts"])))
+    elif a.command=="propose":
+        obj=propose(read(a.packet),read(a.rules) if a.rules else None)
+        write_outputs({a.output:obj})
+        print(json.dumps(obj["counts"]))
     else:
         book,library,result=resolve_packet(a.ath,a.archive,read(a.packet),
                                           read(a.authorization),read(a.decisions))
