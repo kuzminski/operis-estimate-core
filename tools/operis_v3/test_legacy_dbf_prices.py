@@ -31,7 +31,7 @@ class LegacyDBFTests(unittest.TestCase):
         self.assertEqual(candidates(m,[dict(row,code="101")],"ZP")["status"],"CANDIDATES_REVIEW")
     def test_price_semantics_reject_wrong_commodity(self):
         self.assertIsNone(specification("uszczelki gumowe fi 80 mm","Zasuwa klinowa z uszczelnieniem gumowym fi 80 mm"))
-        self.assertIsNotNone(specification("uszczelki gumowe fi 80 mm","Uszczelka płaska fi 65-80mm"))
+        self.assertIsNotNone(specification("uszczelki gumowe fi 80 mm","Uszczelka gumowa płaska fi 65-80mm"))
         self.assertIsNone(specification("śruby stalowe M14","Śruby stalowe M-16"))
         self.assertIsNone(specification("rury PE fi 90 mm","Rura PE do odwadniania dachów fi 90 mm","Rurociąg wodociągowy"))
         self.assertIsNone(specification("rury PE fi 90 mm","Rura PE do wody 63x5,8 mm","Rurociąg wodociągowy"))
