@@ -100,7 +100,7 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
         conflict=any(a.get(k) for k in ("dimension_conflict","material_conflict","action_conflict","cable_conflict","semantic_conflicts"))
         native_supported=bool(core.BASIS.fullmatch(a["code"]))
         eligible=any(a.get(k) for k in ("draft_eligible","source_basis_eligible","inferred_basis_review_eligible","experimental_probe_eligible"))
-        native_observed=bool(a.get("native_reference_position") and a.get("role_confirmed") and not a.get("needs_dimension_confirmation"))
+        native_observed=bool(a.get("native_reference_position") and a.get("role_confirmed") and not a.get("ambiguous_variant") and not a.get("needs_dimension_confirmation"))
         return (conflict,not native_supported,not eligible,not a["exact_description"],not native_observed,not a["search_hint_match"],-a["rank_score"],a["code"],a["edition"],a["id"])
     return sorted(ranked,key=order)[:limit]
 
@@ -131,7 +131,7 @@ def propose_decisions(review, author="OPERIS catalog-first agent", *, allow_nati
         else:
             exact=[x for x in valid if x.get("exact_description")]
             observed=[x for x in valid if x.get("draft_eligible") and x.get("native_reference_position")
-                and x.get("role_confirmed") and x.get("rank_score",0)>=0.35]
+                and x.get("role_confirmed") and not x.get("ambiguous_variant") and x.get("rank_score",0)>=0.35]
             if len(observed)==1:
                 selected=observed[0];reason="Matching work role and dimensions; exact basis previously restored in Norma; engineering scope still requires review"
             elif len(exact)==1 and eligible(exact[0]):
