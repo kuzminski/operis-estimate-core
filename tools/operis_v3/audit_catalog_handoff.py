@@ -50,6 +50,11 @@ def audit(draft,restored):
             state="QUANTITY_OR_UNIT_CHANGED"
         elif not old_basis:
             state="UNRESOLVED_OR_CHANGED_IN_NORMA"
+        elif old_basis and len(new["pd"])==7 and old["pd"][:6]==new["pd"][:6] and (
+            new["pd"][6]!="1" or (len(new["pd5"])>=2 and new["pd5"][1]=="KATSRC_UNDEF")):
+            # Observed in the owner's native priced multi-position save.
+            # Displayed code survives, but native source qualification does not.
+            state="CATALOG_SOURCE_STATUS_LOST"
         elif old_basis!=new_basis:
             state="CATALOG_BASIS_CHANGED"
         elif not description_ok:
