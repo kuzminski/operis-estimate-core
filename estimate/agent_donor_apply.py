@@ -1,0 +1,223 @@
+"""Apply reviewed historical RMS to a flat, unpriced wf=5 draft, not a native save."""
+import argparse
+import json
+import re
+from collections import Counter, defaultdict
+from decimal import Decimal, localcontext
+from pathlib import Path
+
+from estimate.agent_donor_legacy import normalize, number, fields
+from estimate.agent_donor_v2 import digest, packet
+
+HEADER = re.compile(r'(?m)^\[([^\]\r\n]+)\][ \t]*\r?$')
+ZERO = Decimal(0)
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def clean(value):
+    require(isinstance(value, str) and value.strip() and not any(ord(c) < 32 for c in value), 'Missing or unsafe decision text')
+    return value.strip()
+
+
+def fmt(value):
+    return format(value, 'f').replace('.', ',')
+
+
+def parts(data):
+    text = data.decode('cp1250')
+    require(text.startswith('[KOSZTORYS ATHENASOFT]') and not re.search(r'(?m)^\s*-\[', text), 'Only flat active wf=5 drafts supported')
+    seq = HEADER.split(text)
+    require(not seq[0], 'Unexpected ATH prefix')
+    return [(name, fields(body), body) for name, body in zip(seq[1::2], seq[2::2])]
+
+
+def inspect(data):
+    header = None
+    masters, positions, seen_ids = {}, {}, set()
+    current = None
+    for name, d, body in parts(data):
+        if name == 'KOSZTORYS ATHENASOFT':
+            require(header is None and d.get('wf') == '5', 'Expected single wf=5 header')
+            header = d
+            require(not any(k in d for k in ('wk','wn','na')), 'Priced or markup-bearing header unsupported')
+        elif re.fullmatch(r'RMS ZEST \d+', name):
+            require(current is None, 'Master after positions')
+            ref = name.split()[-1]
+            require(ref not in masters, 'Duplicate master')
+            require(number(d.get('ce','').split('\t')[0]) == ZERO and number(d.get('cw','').split('\t')[0]) == ZERO and number(d.get('wa','0')) == ZERO, 'Priced master unsupported')
+            masters[ref] = d
+        elif name == 'POZYCJA':
+            ident = d.get('id')
+            require(ident and ident not in positions, 'Duplicate/missing position ID')
+            require(not any(k in d for k in ('cj','kj','wc','kb')), 'Priced position unsupported')
+            current = {'fields':d, 'links':[], 'measurement':[]}
+            positions[ident] = current
+        elif name == 'PRZEDMIAR':
+            require(current is not None, 'Orphan measurement')
+            current['measurement'].append(d)
+        elif re.fullmatch(r'RMS \d+', name):
+            require(current is not None, 'Orphan link')
+            ident = d.get('id')
+            require(ident and ident not in seen_ids, 'Duplicate/missing link ID')
+            seen_ids.add(ident)
+            require(number(d.get('wa','0')) == ZERO and number(d.get('wb','0')) == ZERO and number(d.get('kj','0')) == ZERO, 'Priced link unsupported')
+            current['links'].append((name.split()[-1],d))
+        else:
+            raise ValueError('Unsupported ATH section: '+name)
+    require(header and header.get('nan') and positions, 'Empty ATH or missing trial title')
+    totals=defaultdict(Decimal)
+    for pos in positions.values():
+        q=number(pos['fields']['ob'].split('\t')[0]); require(q>0,'Nonpositive quantity')
+        percent_ids=set()
+        for ref,d in pos['links']:
+            require(ref in masters,'Dangling master')
+            m=masters[ref]; nz=d['nz'].split('\t'); require(len(nz) in (3,4) and number(nz[0])==number(nz[2]) and number(nz[1])==ZERO and (len(nz)==3 or not nz[3]),'Unsupported norm'); n=number(nz[2]); amount=number(d['il'])
+            pct=m['ty']=='M\t1' and m['jm'].startswith('%\t')
+            if pct:
+                require(amount==ZERO and d['np']=='0\t0\t0' and d.get('op')=='M\t0','Bad percent link')
+                percent_ids.add(d['id'])
+            else:
+                require(m['ty'] in ('R\t0','M\t0','S\t0') and amount==q*n and not d.get('op') and len(d['ij'].split('\t'))==2 and all(number(x)==n for x in d['ij'].split('\t')),'Bad absolute link')
+            totals[ref]+=amount
+        bases=set()
+        for ref,d in pos['links']:
+            if d['np']!='0\t0\t0':
+                match=re.fullmatch(r'1\t0\t(\d+)',d['np'])
+                require(match and match[1] in percent_ids and masters[ref]['ty']=='M\t0','Bad percent base')
+                bases.add(match[1])
+        require(bases==percent_ids,'Empty percent base')
+    for ref,m in masters.items():
+        require(number(m['il'])==totals[ref],'Master total mismatch')
+    return masters, positions, seen_ids
+
+
+def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
+    data=Path(target).read_bytes()
+    with localcontext() as ctx:
+        ctx.prec=100
+        masters, positions, ids=inspect(data)
+        raw_packet=Path(packet_path).read_bytes(); saved=json.loads(raw_packet)
+        require(saved['target_sha256']==digest(data),'Target digest mismatch')
+        # Recompute the candidate packet rather than trusting edited candidate metadata.
+        legacy_limit = 'candidate_limit' not in saved
+        if legacy_limit:
+            # Preserve the historical fallback for packets generated before limit tracking.
+            limit = max(8, max(len(row['candidates']) for row in saved['rows']))
+        else:
+            limit = saved['candidate_limit']
+        fresh = packet(db,target,expected_sha,limit,saved.get('queries'))
+        if legacy_limit:
+            del fresh['candidate_limit']
+        require(fresh==saved,'Candidate packet does not match fresh database/target')
+        choices=json.loads(Path(decisions_path).read_bytes())
+        require(choices['packet_sha256']==digest(raw_packet),'Decision packet digest mismatch')
+        require(choices['target_sha256']==digest(data),'Decision target digest mismatch')
+        selected=choices['choices']; require(isinstance(selected,dict) and selected and set(selected)<=set(positions),'Invalid selection IDs')
+        rows={r['position_id']:r for r in saved['rows']}
+        paths=defaultdict(list)
+        for path in sorted(Path(source_dir).iterdir()):
+            if path.is_file() and (path.suffix.lower()=='.ath' or path.name.lower().endswith('.ath.bin')):
+                paths[digest(path.read_bytes())].append(path)
+        master_id=max([int(k) for k in masters] or [0]); link_id=max([int(k) for k in ids] or [0])
+        additions={}; new_masters={}; identity_to_ref={}; totals=defaultdict(Decimal); trace=[]
+        for ident, choice in selected.items():
+            pos=positions[ident]; t=rows[ident]
+            require(not pos['links'],'Existing RMS cannot be replaced')
+            mode=choice['mode']; require(mode in ('EXACT_OBSERVATION','SCENARIO_ANALOGY'),'Unknown decision mode')
+            reason=clean(choice['reason']); evidence=clean(choice['scope_evidence']); caveat=clean(choice['review_note'])
+            require(choice.get('variant_reviewed') is True,'Explicit variant review required')
+            candidates=[c for c in t['candidates'] if c['observation']['pair_id']==choice['pair_id'] and c['observation']['position_id']==choice['donor_position']]
+            require(len(candidates)==1,'Unknown candidate')
+            c=candidates[0]; o=c['observation']; require(paths[o['source_sha256']],'Original donor not available')
+            conversion=choice.get('unit_conversion')
+            overrides=choice.get('material_total_overrides',{})
+            require(isinstance(overrides,dict),'Invalid material overrides')
+            if t['unit_raw']!=o['unit_raw']:
+                require(mode=='SCENARIO_ANALOGY' and isinstance(conversion,dict),'Unit mismatch requires explicit scenario conversion')
+                require(conversion.get('from')==o['unit_raw'] and conversion.get('to')==t['unit_raw'] and conversion.get('factor')=='1', 'Only explicit 1:1 unit aliases supported')
+                # The only currently calibrated text aliases are the observed joint labels.
+                require((o['unit_raw'],t['unit_raw'])==('złącz.\t000','zlacze\t171'),'Unsupported unit alias')
+                clean(conversion['evidence'])
+            else:
+                require(conversion is None,'Unnecessary unit conversion')
+            require(not overrides or mode=='SCENARIO_ANALOGY','Material override requires scenario mode')
+            if mode=='EXACT_OBSERVATION':
+                require(c['tier']=='EXACT_ID_EDITION_UNIT' and choice.get('scope_complete') is True,'Exact observation requires identity and complete declared scope')
+            else:
+                require(isinstance(choice.get('scope_complete'), bool),'Explicit scenario scope required')
+            n=normalize(paths[o['source_sha256']][0],o); q=number(pos['fields']['ob'].split('\t')[0])
+            resources=n['resources']
+            require(set(overrides)<={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'},'Override is not an absolute material')
+            if conversion is not None:
+                require(set(overrides)=={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'} and bool(overrides), 'Joint alias requires explicit totals for all physical materials')
+            for res in resources:
+                if res['ref'] in overrides:
+                    override=overrides[res['ref']]; total=number(override['total'])
+                    clean(override['evidence']); require(total>0,'Nonpositive material override')
+                    new_norm=total/q
+                    require(new_norm*q==total and new_norm.as_tuple().exponent>=-12,'Material total is not representable at supported precision')
+                    res.update(original_unit_norm=res['unit_norm'],unit_norm=str(new_norm),material_override=override)
+            local={}
+            for res in resources:
+                link_id+=1; local[res['ref']]=str(link_id)
+            percent_by_member={member:local[res['ref']] for res in n['resources'] if res['kind']=='percent' for member in res['base_refs']}
+            lines=[]
+            for res in n['resources']:
+                pct=res['kind']=='percent'; typ='M\t1' if pct else res['type']+'\t0'
+                # wf=4 names and codes lack the final empty field seen in wf=5.
+                name=res['name']; rid=res['resource_id']; unit=res['unit_raw']
+                require(len(name.split('\t'))==2 and len(rid.split('\t'))==2 and len(unit.split('\t'))==2 and re.fullmatch(r'\d{3}',unit.split('\t')[1]),'Unsupported master identity')
+                identity=(typ,name+'\t',rid+'\t',unit)
+                if identity not in identity_to_ref:
+                    master_id+=1; ref=str(master_id); identity_to_ref[identity]=ref;new_masters[ref]=identity
+                ref=identity_to_ref[identity]; norm=number(res['unit_norm']); amount=ZERO if pct else q*norm; totals[ref]+=amount
+                value=fmt(norm); np='1\t0\t'+percent_by_member[res['ref']] if res['ref'] in percent_by_member else '0\t0\t0'
+                lines += ['[RMS '+ref+']','id='+local[res['ref']],'nz='+value+'\t0\t'+value+'\t','np='+np]
+                if pct: lines+=['op=M\t0']
+                lines+=['wa=0','wb=0','il='+fmt(amount),'uw=','kj=0','ij='+('0\t0' if pct else value+'\t'+value),'']
+            additions[ident]='\r\n'.join(lines)+'\r\n'
+            trace.append(dict(position_id=ident,mode=mode,scope_complete=choice['scope_complete'],reason=reason,scope_evidence=evidence,review_note=caveat,source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],resource_count=len(n['resources']),source_basis=n['source_basis'],target_basis=pos['fields']['pd'],resources=resources,unit_conversion=conversion))
+        master_lines=[]
+        for ref,(typ,name,rid,unit) in new_masters.items():
+            master_lines+=['[RMS ZEST '+ref+']','ty='+typ,'na='+name,'id='+rid,'jm='+unit,'ce=0\t\t\t\t\t0\t\t','cw=0\tPLN\t0','wa=0','il='+fmt(totals[ref]),'']
+        out=[]; current=None; inserted=False
+        for name,d,body in parts(data):
+            if name=='KOSZTORYS ATHENASOFT':
+                body=re.sub(r'(?m)^nan=[^\r\n]*','nan=OPERIS - NIEPELNE RMS HISTORYCZNE I SCENARIUSZOWE, BEZ CEN',body)
+            if name=='POZYCJA':
+                if current in additions: out.append(additions[current])
+                if not inserted:
+                    out.append('\r\n'.join(master_lines)+'\r\n');inserted=True
+                current=d['id']
+            out.append('['+name+']'+body)
+        if current in additions: out.append(additions[current])
+        result=''.join(out).encode('cp1250'); nm,npos,nids=inspect(result)
+        require(list(positions)==list(npos),'Position identity changed')
+        for ident,pos in positions.items():
+            require(npos[ident]['fields']==pos['fields'] and npos[ident]['measurement']==pos['measurement'],'Position or measurement changed')
+            if ident not in selected: require(npos[ident]['links']==pos['links'],'Unselected links changed')
+            else: require(len(npos[ident]['links'])==next(r['resource_count'] for r in trace if r['position_id']==ident),'Seeded link count mismatch')
+        require(all(nm[k]==v for k,v in masters.items()),'Old master changed')
+        report=dict(schema='operis.donor-apply.v1',target_sha256=digest(data),output_sha256=digest(result),packet_sha256=digest(raw_packet),positions=len(positions),existing_rms_positions=sum(bool(p['links']) for p in positions.values()),new_rms_positions=len(selected),rms_positions=sum(bool(p['links']) for p in npos.values()),unseeded_positions=[i for i,p in npos.items() if not p['links']],new_scope_complete_declared=sum(r['scope_complete'] for r in trace),modes=dict(Counter(r['mode'] for r in trace)),trace=trace,prices_included=False,project_total=None,native_ui_acceptance='REQUIRED',production_approved=False)
+        return result,report
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ('db','target','packet','decisions','source-dir','output','report'):p.add_argument('--'+k,type=Path,required=True)
+    p.add_argument('--sha256',required=True); a=p.parse_args()
+    require(a.output.name.startswith('PROBA_DONOR_') and a.output.suffix.lower()=='.ath','Explicit trial filename required')
+    require(not a.output.exists() and not a.report.exists() and a.output.resolve()!=a.report.resolve(),'New output paths required')
+    result,report=apply(a.db,a.target,a.sha256,a.packet,a.decisions,a.source_dir)
+    with a.output.open('xb') as f:f.write(result)
+    try:
+        with a.report.open('x',encoding='utf-8') as f:json.dump(report,f,ensure_ascii=False,indent=2)
+    except BaseException:
+        a.output.unlink(missing_ok=True);raise
+    print(json.dumps({k:v for k,v in report.items() if k not in ('trace','unseeded_positions')}))
+
+if __name__=='__main__':main()
