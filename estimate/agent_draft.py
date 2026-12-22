@@ -132,6 +132,7 @@ def transcribe(ledger, info):
             items.append(dict(id=rid,page=pn,locator=locator,source_position=pos,
                               description=desc,source_description=row["description"],unit=unit,quantity=q,source_quantity=row["quantity"],
                               basis_code=basis,basis_edition=edition,match_status="REVIEW",
+                              **({"search_code":flat(row["search_code"])} if row.get("search_code") else {}),
                               **({"measurement":row["measurement"]} if ledger.get("measurement_schema")==1 and "measurement" in row else {})))
             if len(items)>MAX_ROWS:
                 raise ValueError("Too many rows")
@@ -345,6 +346,8 @@ def prepare(index,pdf,ledger_path,permit,probe=None,restored=None):
     info=pdf_info(pdf)
     lh=core.digest(ledger_path)
     ledger=read_json(ledger_path)
+    if "measurement_schema" in ledger or any("measurement" in row for page in ledger["pages"] for row in page["rows"]):
+        raise ValueError("Supply original source ledger; pre-expanded measurement is not accepted")
     # Derive from original source ledger on every prepare/export. Never trust
     # a separately edited derived ledger.
     if any("operations" in row for page in ledger["pages"] for row in page["rows"]):
