@@ -7,7 +7,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 
 from estimate.agent_donor_legacy import normalize, number, fields
-from estimate.agent_donor_v2 import digest, packet, key
+from estimate.agent_donor_v2 import digest, packet
 
 HEADER = re.compile(r'(?m)^\[([^\]\r\n]+)\][ \t]*\r?$')
 ZERO = Decimal(0)
@@ -72,7 +72,6 @@ def inspect(data):
     totals=defaultdict(Decimal)
     for pos in positions.values():
         q=number(pos['fields']['ob'].split('\t')[0]); require(q>0,'Nonpositive quantity')
-        byid={d['id']:(ref,d) for ref,d in pos['links']}
         percent_ids=set()
         for ref,d in pos['links']:
             require(ref in masters,'Dangling master')
@@ -107,7 +106,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
         limit=saved.get('candidate_limit', max(len(row['candidates']) for row in saved['rows']))
         # Older packet schema omits limit; callers use the original default of 8.
         if 'candidate_limit' not in saved: limit=max(8,limit)
-        require(packet(db,target,expected_sha,limit)==saved,'Candidate packet does not match fresh database/target')
+        require(packet(db,target,expected_sha,limit,saved.get('queries'))==saved,'Candidate packet does not match fresh database/target')
         choices=json.loads(Path(decisions_path).read_bytes())
         require(choices['packet_sha256']==digest(raw_packet),'Decision packet digest mismatch')
         require(choices['target_sha256']==digest(data),'Decision target digest mismatch')
@@ -128,14 +127,36 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
             candidates=[c for c in t['candidates'] if c['observation']['pair_id']==choice['pair_id'] and c['observation']['position_id']==choice['donor_position']]
             require(len(candidates)==1,'Unknown candidate')
             c=candidates[0]; o=c['observation']; require(paths[o['source_sha256']],'Original donor not available')
-            require(t['unit_raw']==o['unit_raw'],'Unit conversion not supported in this slice')
+            conversion=choice.get('unit_conversion')
+            overrides=choice.get('material_total_overrides',{})
+            require(isinstance(overrides,dict),'Invalid material overrides')
+            if t['unit_raw']!=o['unit_raw']:
+                require(mode=='SCENARIO_ANALOGY' and isinstance(conversion,dict),'Unit mismatch requires explicit scenario conversion')
+                require(conversion.get('from')==o['unit_raw'] and conversion.get('to')==t['unit_raw'] and conversion.get('factor')=='1', 'Only explicit 1:1 unit aliases supported')
+                # The only currently calibrated text aliases are the observed joint labels.
+                require((o['unit_raw'],t['unit_raw'])==('złącz.\t000','zlacze\t171'),'Unsupported unit alias')
+                clean(conversion['evidence'])
+            else:
+                require(conversion is None,'Unnecessary unit conversion')
+            require(not overrides or mode=='SCENARIO_ANALOGY','Material override requires scenario mode')
             if mode=='EXACT_OBSERVATION':
                 require(c['tier']=='EXACT_ID_EDITION_UNIT' and choice.get('scope_complete') is True,'Exact observation requires identity and complete declared scope')
             else:
                 require(isinstance(choice.get('scope_complete'), bool),'Explicit scenario scope required')
             n=normalize(paths[o['source_sha256']][0],o); q=number(pos['fields']['ob'].split('\t')[0])
+            resources=n['resources']
+            require(set(overrides)<={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'},'Override is not an absolute material')
+            if conversion is not None:
+                require(set(overrides)=={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'} and bool(overrides), 'Joint alias requires explicit totals for all physical materials')
+            for res in resources:
+                if res['ref'] in overrides:
+                    override=overrides[res['ref']]; total=number(override['total'])
+                    clean(override['evidence']); require(total>0,'Nonpositive material override')
+                    new_norm=total/q
+                    require(new_norm*q==total and new_norm.as_tuple().exponent>=-12,'Material total is not representable at supported precision')
+                    res.update(original_unit_norm=res['unit_norm'],unit_norm=str(new_norm),material_override=override)
             local={}
-            for res in n['resources']:
+            for res in resources:
                 link_id+=1; local[res['ref']]=str(link_id)
             percent_by_member={member:local[res['ref']] for res in n['resources'] if res['kind']=='percent' for member in res['base_refs']}
             lines=[]
@@ -153,7 +174,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                 if pct: lines+=['op=M\t0']
                 lines+=['wa=0','wb=0','il='+fmt(amount),'uw=','kj=0','ij='+('0\t0' if pct else value+'\t'+value),'']
             additions[ident]='\r\n'.join(lines)+'\r\n'
-            trace.append(dict(position_id=ident,mode=mode,scope_complete=choice['scope_complete'],reason=reason,scope_evidence=evidence,review_note=caveat,source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],resource_count=len(n['resources']),source_basis=n['source_basis'],target_basis=pos['fields']['pd'],resources=n['resources']))
+            trace.append(dict(position_id=ident,mode=mode,scope_complete=choice['scope_complete'],reason=reason,scope_evidence=evidence,review_note=caveat,source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],resource_count=len(n['resources']),source_basis=n['source_basis'],target_basis=pos['fields']['pd'],resources=resources,unit_conversion=conversion))
         master_lines=[]
         for ref,(typ,name,rid,unit) in new_masters.items():
             master_lines+=['[RMS ZEST '+ref+']','ty='+typ,'na='+name,'id='+rid,'jm='+unit,'ce=0\t\t\t\t\t0\t\t','cw=0\tPLN\t0','wa=0','il='+fmt(totals[ref]),'']
