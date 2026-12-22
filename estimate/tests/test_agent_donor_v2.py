@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ from estimate.agent_donor_v2 import digest, packet, read_target
 
 def fixture(root):
     db = root / 'donor.sqlite'
-    with sqlite3.connect(db) as con:
+    with closing(sqlite3.connect(db)) as con, con:
         con.executescript('''
         CREATE TABLE donor_source(pair_id,sha256,status);
         CREATE TABLE positions(pair_id,position_id,publisher,catalog_type,catalog_no,position_no,description,unit_raw,basis_extra,basis_flag,quantity);
@@ -51,6 +52,23 @@ class DonorV2Tests(unittest.TestCase):
             self.assertEqual(candidate['observation']['rms'][0]['norm_nz'],'2\t0\t2')
             self.assertEqual(db.read_bytes(),before)
 
+    def test_targeted_prefix_query_is_not_exact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target=fixture(Path(tmp))
+            target.write_bytes(target.read_bytes().replace(b'1 0001-01\t1\t0001-01',b'2 0002-01\t2\t0002-01').replace(b'install fitting',b'unrelated'))
+            queries={'1':dict(terms=['inst','fitt'],reason='test alternate wording',unit_raw='szt.\t020')}
+            r=packet(db,target,digest(db.read_bytes()),8,queries)
+            self.assertEqual(r['rows'][0]['candidates'][0]['tier'],'TARGETED_REVIEW')
+            self.assertEqual(r['rows'][0]['exact_basis_count'],0)
+            self.assertEqual(r['queries'],queries)
+            self.assertEqual(r['qualified_norms'],0)
+
+    def test_query_unknown_position_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target=fixture(Path(tmp))
+            with self.assertRaisesRegex(ValueError,'Unknown targeted'):
+                packet(db,target,digest(db.read_bytes()),8,{'999':dict(terms=['inst'],reason='test')})
+
     def test_digest_mismatch_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             db,target=fixture(Path(tmp))
@@ -68,7 +86,7 @@ class DonorV2Tests(unittest.TestCase):
     def test_inconsistent_link_context_excluded(self):
         with tempfile.TemporaryDirectory() as tmp:
             db,target=fixture(Path(tmp))
-            with sqlite3.connect(db) as con:
+            with closing(sqlite3.connect(db)) as con, con:
                 con.execute("UPDATE ath_position_context SET rms_fields_json='[]'")
             result=packet(db,target,digest(db.read_bytes()))
             self.assertEqual(result['candidate_positions'],0)
