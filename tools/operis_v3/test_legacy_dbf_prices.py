@@ -37,6 +37,17 @@ class LegacyDBFTests(unittest.TestCase):
         self.assertIsNone(specification("rury PE fi 90 mm","Rura PE do wody 63x5,8 mm","Rurociąg wodociągowy"))
         self.assertIsNotNone(specification("rury PE fi 90 mm","Rura PE do wody 90x8,2 mm","Rurociąg wodociągowy"))
         self.assertIsNone(specification("prościarka do rur PE","Prościarka do prętów"))
+    def test_explicit_fitting_shape_and_joining_method(self):
+        material="kształtki żeliwne ciśnieniowe kołnierzowe o śr. 80 mm - trójnik"
+        self.assertIsNone(specification(material,"Króciec żeliwny kołnierzowy fi 80 mm"))
+        self.assertIsNotNone(specification(material,"Trójnik żeliwny kołnierzowy fi 80 mm"))
+        self.assertIsNone(specification("kolano PE, PEHD o śr. zewn. 90 mm","Kolano 90 st. bose z PE100, SDR 11, fi 90mm","montaż kolana elektrooporowego PE fi 90"))
+        self.assertIsNotNone(specification("kolano PE, PEHD o śr. zewn. 90 mm","Kolano 90st. elektrooporowe z PE100, SDR 11, fi 90mm","montaż kolana elektrooporowego PE fi 90"))
+        self.assertIsNone(specification("mufa elektrooporowa PE dn63","Mufa elektrooporowa do odwadniania dachów PE fi 63"))
+        self.assertIsNone(specification("mufa elektrooporowa PE dn63","Mufa elektrooporowa PE dn90"))
+        self.assertIsNone(specification("zgrzewarka do zgrzewania elektrooporowego kształtek PE","Zgrzewarka do folii - kpl."))
+        self.assertIsNotNone(specification("agregat prądotwórczy","Zespół prądotwórczy trójfazowy, przewoźny 5 kVA"))
+
     def test_actual_material_identity_conflicts(self):
         self.assertIsNone(specification('kształtki żeliwne "F" fi 80 mm',"Kształtka silikatowa 80 mm"))
         self.assertIsNone(specification("obudowy żeliwne do zasuw fi 80 mm","Obudowa bezpieczników 80"))
