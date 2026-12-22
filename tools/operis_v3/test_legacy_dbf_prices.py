@@ -1,6 +1,6 @@
 import struct,unittest,tempfile,zipfile
 from pathlib import Path
-from legacy_dbf_prices import dbf,archive,candidates,resolve
+from legacy_dbf_prices import dbf,archive,candidates,resolve,specification
 from test_native_full_pricing import HEADER,MASTERS,pos
 
 def table(fields,records):
@@ -29,6 +29,14 @@ class LegacyDBFTests(unittest.TestCase):
         self.assertEqual(candidates(m,[dict(row,unit_code="040")],"ZP")["status"],"NO_MATCH")
         self.assertEqual(candidates(m,[row,row],"ZP")["status"],"CANDIDATES_REVIEW")
         self.assertEqual(candidates(m,[dict(row,code="101")],"ZP")["status"],"CANDIDATES_REVIEW")
+    def test_price_semantics_reject_wrong_commodity(self):
+        self.assertIsNone(specification("uszczelki gumowe fi 80 mm","Zasuwa klinowa z uszczelnieniem gumowym fi 80 mm"))
+        self.assertIsNotNone(specification("uszczelki gumowe fi 80 mm","Uszczelka płaska fi 65-80mm"))
+        self.assertIsNone(specification("śruby stalowe M14","Śruby stalowe M-16"))
+        self.assertIsNone(specification("rury PE fi 90 mm","Rura PE do odwadniania dachów fi 90 mm","Rurociąg wodociągowy"))
+        self.assertIsNone(specification("rury PE fi 90 mm","Rura PE do wody 63x5,8 mm","Rurociąg wodociągowy"))
+        self.assertIsNotNone(specification("rury PE fi 90 mm","Rura PE do wody 90x8,2 mm","Rurociąg wodociągowy"))
+        self.assertIsNone(specification("prościarka do rur PE","Prościarka do prętów"))
     def test_read_archive_and_resolve(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);z=p/"source.zip";ath=p/"source.ath"
