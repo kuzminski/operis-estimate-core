@@ -433,11 +433,20 @@ def apply_donors(job, choices, source_dir):
             report["technology_report_sha256"]=core.digest(technology)
         report["technology_assumptions"]=assumptions
         write(out/"donor-report.json",report)
+        write(out/"scope.template.json",dict(draft_sha256=selection["ath_sha256"],
+            restored_sha256=report["output_sha256"],donor_report_sha256=core.digest(out/"donor-report.json"),
+            positions={str(r["ath_position"]):dict(scope_complete=False,reason="",required_materials=[],scope_completion_reason="") for r in selection["rows"]}))
+
+
+def pricing_target(s):
+    if "donor" in s["active"]:
+        return artifact(s,"donor","PROBA_DONOR_JOB.ath")
+    return restored_artifact(s)
 
 
 def price_packet(job):
     with revision(job,"price_packet") as (s,out):
-        native_tool("agent_price_workflow.py","packet","--ath",restored_artifact(s),
+        native_tool("agent_price_workflow.py","packet","--ath",pricing_target(s),
             "--archive",input_path(s,"archive"),"--profile",input_path(s,"profile"),
             "--output",out/"price-packet.json")
         packet = read(out/"price-packet.json")
@@ -448,7 +457,7 @@ def resolve_prices(job, decisions, authorization=None):
     with revision(job,"rates") as (s,out):
         copy_input(decisions,out/"price-choices.json")
         copy_input(authorization or input_path(s,"authorization"),out/"authorization.json")
-        native_tool("agent_price_workflow.py","resolve","--ath",restored_artifact(s),
+        native_tool("agent_price_workflow.py","resolve","--ath",pricing_target(s),
             "--archive",input_path(s,"archive"),"--packet",artifact(s,"price_packet","price-packet.json"),
             "--authorization",out/"authorization.json","--decisions",out/"price-choices.json",
             "--book",out/"price-book.json","--library",out/"rates.json","--report",out/"price-report.json")
@@ -459,7 +468,7 @@ def deliver(job, scope, quotes=None):
         copy_input(scope,out/"scope.json")
         # A second native restoration invalidates the scope review, even if
         # its catalogue basis and draft SHA happen to be unchanged.
-        restored = restored_artifact(s)
+        restored = pricing_target(s)
         if read(out/"scope.json").get("restored_sha256") != core.digest(restored):
             raise ValueError("Scope must bind the actual restored ATH")
         rates = read(artifact(s,"rates","rates.json"))
@@ -469,6 +478,13 @@ def deliver(job, scope, quotes=None):
                 if r not in rates["resources"]:
                     rates["resources"].append(r)
         write(out/"combined-rates.json",rates)
+        if "donor" in s["active"]:
+            native_tool("agent_scenario_delivery.py","--source",restored,
+                "--donor-report",artifact(s,"donor","donor-report.json"),
+                "--selection",artifact(s,"handoff","selection.json"),
+                "--library",out/"combined-rates.json","--scope",out/"scope.json",
+                "--profile",input_path(s,"profile"),"--output-dir",out)
+            return
         native_tool("agent_delivery.py","--draft",artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath"),
             "--draft-report",artifact(s,"handoff","selection.json"),"--restored",restored,
             "--library",out/"combined-rates.json","--scope",out/"scope.json",
@@ -485,7 +501,7 @@ def status(job):
     latest = next((k for k in reversed(ORDER) if k in a),None)
     next_action = dict(inspection="READ_PDF_AND_WRITE_LEDGER",catalog="REVIEW_REFINE_OR_EXPORT",
         handoff="TECHNOLOGY_DEFAULTS_OR_DONOR_PACKET_OR_NATIVE_RESTORE",reference_packet="CHOOSE_REFERENCE_RMS_OR_RESTORE_IN_NORMA",native="REVIEW_NATIVE_RMS_OR_DONOR_PACKET_OR_PREPARE_PRICES",
-        technology="REVIEW_HISTORICAL_DEFAULTS_AND_PREPARE_DONORS",donor_packet="CHOOSE_DONOR_VARIANTS",donor="REVIEW_SCENARIO_RMS_NOT_NATIVE_SAVE",
+        technology="REVIEW_HISTORICAL_DEFAULTS_AND_PREPARE_DONORS",donor_packet="CHOOSE_DONOR_VARIANTS",donor="REVIEW_SCENARIO_RMS_AND_PREPARE_PRICES",
         price_packet="CHOOSE_RESOURCE_PRICES",rates="WRITE_SCOPE_AND_DELIVER",
         delivery="REVIEW_OUTPUT_IN_NORMA_AND_RESOLVE_EXCEPTIONS").get(latest)
     result = dict(job=str(job),active_stage=latest,next_action=next_action,
@@ -507,6 +523,7 @@ def status(job):
     if "delivery" in a:
         r=read(artifact(s,"delivery","delivery.json"))
         result["delivery"]={k:r[k] for k in ("state","priced_positions","total_positions","net","task_counts")}
+        if "scenario_net" in r:result["delivery"].update(scenario_net=r["scenario_net"],partial_net=r["partial_net"])
     return result
 
 
