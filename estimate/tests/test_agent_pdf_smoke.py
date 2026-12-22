@@ -84,6 +84,12 @@ class PDFDraftSmoke(unittest.TestCase):
             self.assertEqual(result["fully_catalog_assigned_source_rows"],1)
             self.assertEqual(result["counts"],rr["counts"])
             self.assertEqual(result["native_acceptance"],"REQUIRED")
+            auto=batch(index,pdf,ledger,permit,None,p/"PROBA_INCOMPLETE_auto.ath",p/"auto.json",auto=True)
+            self.assertEqual(auto["catalog_coverage"],0.5)
+            self.assertEqual(auto["catalog_coverage_gate"],"INCOMPLETE")
+            self.assertEqual(auto["delivery_state"],"CATALOG_SELECTION_REQUIRED")
+            self.assertEqual(len(auto["unresolved_queue"]),1)
+            self.assertEqual(auto["counts"],rr["counts"])
             bad=json.loads(plan.read_text());bad["choices"].pop(next(iter(bad["choices"])))
             plan.write_text(json.dumps(bad))
             with self.assertRaises(ValueError):
