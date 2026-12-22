@@ -1,0 +1,25 @@
+name: Agent donor observation tests
+on:
+  pull_request:
+    paths:
+      - 'estimate/agent_donor*.py'
+      - 'estimate/agent_technology*.py'
+      - 'estimate/tests/test_agent_technology*.py'
+      - 'estimate/tests/test_agent_donor*.py'
+      - '.github/workflows/agent-donor.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  donor:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v estimate.tests.test_agent_donor_v2 estimate.tests.test_agent_donor_legacy estimate.tests.test_agent_donor_apply estimate.tests.test_agent_technology_defaults

@@ -12,7 +12,15 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
 1. Read the actual PDF pages (images for scanned pages). Preserve all rows,
    quantities, units, supplied basis codes and conflicts. Create the page
    ledger per docs/AGENT_PDF_DRAFT.md. Treat unstated geometry and material
-   variants as unresolved or explicitly labelled scenario assumptions.
+   variants as explicitly labelled scenario assumptions. For recurring pipe
+   works, use `technology-defaults` in the workspace: prefer the current
+   BOQ, then a historically dominant comparable technology. Adopt a strict
+   document-balanced majority as a draft assumption without asking the owner
+   about routine choices. If only a plurality is available, make a documented
+   engineering scenario choice; never represent it as a source fact. Do not
+   default soil category from history. Preserve source quantities. Distinguish
+   bedding thickness, surround thickness, cover above crown and trench width;
+   a bedding plan width is only a proxy, not a confirmed excavation width.
 2. Locate the enriched catalogue index and permission record. Verify hashes
    and permissions; do not generate or assume license approvals. For a bot
    capable of reading structured candidates and writing decisions, use the
@@ -30,8 +38,11 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    or an appropriately qualified and permission-bound native reference.
    Verify catalog identity, units, quantities and actual RMS against the
    source requirements. Do not copy historical modified norms by default.
-   Without native restoration, deliver the catalogue handoff as incomplete,
-   not a priced individual estimate with fake catalogue labels.
+   If native restoration is unavailable, the donor-packet and apply-donors
+   workspace stages may produce an unpriced full-scope historical/scenario
+   draft. Use explicit variant choices and keep the provenance report. Do not
+   label this as native restoration or an approved catalogue norm. See
+   docs/AGENT_DONOR_V2.md and docs/AGENT_TECHNOLOGY_DEFAULTS.md.
 4. For prices, prefer the user-supplied licensed RMS price source. Read legacy
    SEKOCENBUD DBF via `tools/operis_v3/legacy_dbf_prices.py` (see
    docs/AGENT_AUTONOMY.md). Prefer the unified price packet and explicit

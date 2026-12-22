@@ -19,7 +19,7 @@ from estimate import agent_catalog_hybrid as hybrid, agent_workbench as workbenc
 REPO = Path(__file__).resolve().parents[1]
 TOOLS = REPO / "tools" / "operis_v3"
 SCHEMA = "operis.agent-workspace.v1"
-ORDER = ("inspection", "catalog", "handoff", "reference_packet", "native", "price_packet", "rates", "delivery")
+ORDER = ("inspection", "catalog", "handoff", "reference_packet", "native", "technology", "donor_packet", "donor", "price_packet", "rates", "delivery")
 
 
 def read(path):
@@ -328,6 +328,113 @@ def attach_native(job, restored):
         scope_template(out,r)
 
 
+def technology_defaults(job, db, expected_sha, requests, source_dir=None):
+    """Use only the BOQ ledger for source text; context is separately linked."""
+    from estimate.agent_technology_defaults import run
+    with revision(job,"technology") as (s,out):
+        rec=file_record(db)
+        if rec["sha256"]!=expected_sha.lower():
+            raise ValueError("Donor database SHA mismatch")
+        ledger=read(artifact(s,"catalog","ledger.json"))
+        source={}
+        for page in ledger["pages"]:
+            for row in page.get("rows",[]):
+                ident=str(page["page"])+":"+row["locator"]
+                if ident in source:
+                    raise ValueError("Duplicate BOQ source locator")
+                source[ident]=row["description"]
+        copy_input(requests,out/"requests.json")
+        bound=[]
+        for req in read(out/"requests.json"):
+            if set(req)-{"source_locator","parameter","context_locator"}:
+                raise ValueError("Technology requests must refer to ledger rows, not free text")
+            ident=req["source_locator"]
+            context=req.get("context_locator")
+            if ident not in source or (context is not None and context not in source):
+                raise ValueError("Unknown BOQ source/context locator")
+            bound.append(dict(source_locator=ident,source_text=source[ident],parameter=req["parameter"],
+                context_locator=context,context_text=source[context] if context is not None else ""))
+        if source_dir is not None:
+            source_dir=private(source_dir)
+            for p in source_dir.iterdir():
+                if p.is_file():private(p)
+        report=run(verify(rec),expected_sha,bound,source_dir)
+        verify(rec)
+        report["ledger_sha256"]=core.digest(artifact(s,"catalog","ledger.json"))
+        write(out/"technology.json",report)
+
+
+def donor_target(s):
+    if "native" in s["active"]:
+        return restored_artifact(s)
+    return artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath")
+
+
+def donor_packet(job, db, expected_sha, queries=None, limit=8):
+    from estimate.agent_donor_v2 import packet
+    with revision(job,"donor_packet") as (s,out):
+        rec=file_record(db)
+        if rec["sha256"]!=expected_sha.lower():
+            raise ValueError("Donor database SHA mismatch")
+        q=None
+        if queries is not None:
+            copy_input(queries,out/"queries.json")
+            q=read(out/"queries.json")
+        target=donor_target(s)
+        result=packet(verify(rec),target,expected_sha,limit,q)
+        verify(rec)
+        write(out/"database.json",rec)
+        write(out/"donor-packet.json",result)
+        write(out/"donor-choices.template.json",dict(packet_sha256=core.digest(out/"donor-packet.json"),
+            target_sha256=core.digest(target),choices={}))
+
+
+def apply_donors(job, choices, source_dir):
+    from estimate.agent_donor_apply import apply
+    with revision(job,"donor") as (s,out):
+        source_dir=private(source_dir)
+        for p in source_dir.iterdir():
+            if p.is_file():private(p)
+        rec=read(artifact(s,"donor_packet","database.json"))
+        copy_input(choices,out/"donor-choices.json")
+        target=donor_target(s)
+        packet_path=artifact(s,"donor_packet","donor-packet.json")
+        decision=read(out/"donor-choices.json")
+        technology=artifact(s,"technology","technology.json") if "technology" in s["active"] else None
+        assumptions={}
+        technology_rows={(r["source_locator"],r["parameter"]):r for r in read(technology)["rows"]} if technology else {}
+        selection=read(artifact(s,"handoff","selection.json"))
+        source_by_position={str(r["ath_position"]):str(r["page"])+":"+r.get("measurement",{}).get("source_locator",r["locator"]) for r in selection["rows"]}
+        for ident,choice in decision["choices"].items():
+            chosen=choice.get("technology_assumptions",[])
+            if not isinstance(chosen,list):
+                raise ValueError("Invalid technology assumption list")
+            if chosen and (not technology or decision.get("technology_report_sha256")!=core.digest(technology)):
+                raise ValueError("Technology assumptions must bind active technology report")
+            seen=set()
+            for item in chosen:
+                key=(source_by_position.get(ident),item["parameter"])
+                row=technology_rows.get(key)
+                if (key in seen or not row or row["status"]!="HISTORICAL_MAJORITY_SCENARIO"
+                    or item["value"]!=row["value"] or not isinstance(item.get("reason"),str) or not item["reason"].strip()):
+                    raise ValueError("Technology assumption must match a majority for this BOQ row")
+                seen.add(key)
+            if chosen:
+                assumptions[ident]=chosen
+        data,report=apply(verify(rec),target,rec["sha256"],packet_path,
+            out/"donor-choices.json",source_dir)
+        verify(rec)
+        if core.digest(target)!=report["target_sha256"]:
+            raise ValueError("Donor target changed")
+        with (out/"PROBA_DONOR_JOB.ath").open("xb") as f:f.write(data)
+        if core.digest(out/"PROBA_DONOR_JOB.ath")!=report["output_sha256"]:
+            raise ValueError("Donor output digest mismatch")
+        if technology:
+            report["technology_report_sha256"]=core.digest(technology)
+        report["technology_assumptions"]=assumptions
+        write(out/"donor-report.json",report)
+
+
 def price_packet(job):
     with revision(job,"price_packet") as (s,out):
         native_tool("agent_price_workflow.py","packet","--ath",restored_artifact(s),
@@ -377,7 +484,8 @@ def status(job):
     a = s["active"]
     latest = next((k for k in reversed(ORDER) if k in a),None)
     next_action = dict(inspection="READ_PDF_AND_WRITE_LEDGER",catalog="REVIEW_REFINE_OR_EXPORT",
-        handoff="REFERENCE_PACKET_OR_RESTORE_RMS_IN_LICENSED_NORMA",reference_packet="CHOOSE_REFERENCE_RMS_OR_RESTORE_IN_NORMA",native="REVIEW_NATIVE_RMS_AND_PREPARE_PRICES",
+        handoff="TECHNOLOGY_DEFAULTS_OR_DONOR_PACKET_OR_NATIVE_RESTORE",reference_packet="CHOOSE_REFERENCE_RMS_OR_RESTORE_IN_NORMA",native="REVIEW_NATIVE_RMS_OR_DONOR_PACKET_OR_PREPARE_PRICES",
+        technology="REVIEW_HISTORICAL_DEFAULTS_AND_PREPARE_DONORS",donor_packet="CHOOSE_DONOR_VARIANTS",donor="REVIEW_SCENARIO_RMS_NOT_NATIVE_SAVE",
         price_packet="CHOOSE_RESOURCE_PRICES",rates="WRITE_SCOPE_AND_DELIVER",
         delivery="REVIEW_OUTPUT_IN_NORMA_AND_RESOLVE_EXCEPTIONS").get(latest)
     result = dict(job=str(job),active_stage=latest,next_action=next_action,
@@ -390,6 +498,12 @@ def status(job):
     if "native" in a:
         result["native"]=read(artifact(s,"native","native-audit.json"))["counts"]
         result["native_origin"]=read(artifact(s,"native","native-origin.json"))
+    if "technology" in a:
+        report=read(artifact(s,"technology","technology.json"))
+        result["technology"]={k:report[k] for k in ("policy","width_proxy_observations")}
+    if "donor" in a:
+        report=read(artifact(s,"donor","donor-report.json"))
+        result["donor"]={k:report[k] for k in ("positions","rms_positions","new_rms_positions","modes","production_approved")}
     if "delivery" in a:
         r=read(artifact(s,"delivery","delivery.json"))
         result["delivery"]={k:r[k] for k in ("state","priced_positions","total_positions","net","task_counts")}
@@ -415,6 +529,12 @@ def main():
     sub.add_parser("reference-packet")
     sub.add_parser("seed-rms").add_argument("--choices",type=Path,required=True)
     sub.add_parser("attach-native").add_argument("--restored",type=Path,required=True)
+    t=sub.add_parser("technology-defaults")
+    for x in ("db","requests"):t.add_argument("--"+x,type=Path,required=True)
+    t.add_argument("--sha256",required=True);t.add_argument("--source-dir",type=Path)
+    dp=sub.add_parser("donor-packet");dp.add_argument("--db",type=Path,required=True);dp.add_argument("--sha256",required=True)
+    dp.add_argument("--queries",type=Path);dp.add_argument("--limit",type=int,default=8)
+    da=sub.add_parser("apply-donors");da.add_argument("--choices",type=Path,required=True);da.add_argument("--source-dir",type=Path,required=True)
     sub.add_parser("price-packet")
     q=sub.add_parser("resolve-prices");q.add_argument("--decisions",type=Path,required=True)
     q.add_argument("--authorization",type=Path)
@@ -434,6 +554,9 @@ def main():
     elif a.command=="reference-packet":reference_packet(job)
     elif a.command=="seed-rms":seed_rms(job,a.choices)
     elif a.command=="attach-native":attach_native(job,a.restored)
+    elif a.command=="technology-defaults":technology_defaults(job,a.db,a.sha256,a.requests,a.source_dir)
+    elif a.command=="donor-packet":donor_packet(job,a.db,a.sha256,a.queries,a.limit)
+    elif a.command=="apply-donors":apply_donors(job,a.choices,a.source_dir)
     elif a.command=="price-packet":price_packet(job)
     elif a.command=="resolve-prices":resolve_prices(job,a.decisions,a.authorization)
     elif a.command=="deliver":deliver(job,a.scope,a.quotes)

@@ -164,6 +164,32 @@ class WorkspaceTests(unittest.TestCase):
         self.get("catalog","review.json").write_text("{}")
         with self.assertRaisesRegex(ValueError,"changed"):ws.status(self.job)
 
+    def test_technology_binds_ledger_and_rejects_free_text(self):
+        self.prepare_export()
+        db=self.p/"tech.sqlite"
+        with closing(sqlite3.connect(db)) as con, con:
+            con.executescript("""
+                CREATE TABLE donor_source(pair_id,sha256,status);
+                CREATE TABLE positions(pair_id,position_id,description,unit_raw,quantity,element_no,ordinal);
+                INSERT INTO donor_source VALUES ('a','aaa','PAIRED_CANDIDATE');
+                INSERT INTO positions VALUES ('a','1','Wykop kat. III','m3','10','1','1');
+            """)
+        req=self.p/"technology-req.json"
+        ws.write(req,[dict(source_locator="1:line 1",parameter="soil_category")])
+        ws.technology_defaults(self.job,db,core.digest(db),req)
+        report=ws.read(self.get("technology","technology.json"))
+        self.assertEqual(report["rows"][0]["source_text"],"Pipe PE DN 90")
+        self.assertEqual(report["rows"][0]["status"],"BOQ_REQUIRED")
+        self.assertEqual(report["ledger_sha256"],core.digest(self.get("catalog","ledger.json")))
+        before=ws.status(self.job)
+        bad=self.p/"technology-bad.json"
+        ws.write(bad,[dict(source_locator="1:line 1",parameter="soil_category",source_text="Wykop kat. III")])
+        with self.assertRaisesRegex(ValueError,"ledger rows"):
+            ws.technology_defaults(self.job,db,core.digest(db),bad)
+        self.assertEqual(ws.status(self.job),before)
+        ws.prepare(self.job,self.ledger)
+        self.assertNotIn("technology",ws.load(self.job)["active"])
+
     def test_reject_git_worktree(self):
         with self.assertRaisesRegex(ValueError,"outside Git"):ws.private(ws.REPO/"private-jobs")
 

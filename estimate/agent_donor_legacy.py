@@ -1,0 +1,139 @@
+"""Normalize a narrow, verified wf=4 RMS observation into a price-free model.
+
+This is not a native catalogue restore, a general wf=4 converter or approval.
+"""
+import argparse
+import json
+import re
+from decimal import Decimal, localcontext
+from pathlib import Path
+
+from estimate.agent_donor_v2 import digest, key
+
+
+def number(value):
+    if not isinstance(value, str) or not re.fullmatch(r'\d+(?:[.,]\d+)?', value) or len(value) > 40:
+        raise ValueError('Unsupported numeric field')
+    return Decimal(value.replace(',', '.'))
+
+
+def fields(body):
+    pairs = [line.split('=', 1) for line in body.splitlines() if '=' in line]
+    return dict(pairs)
+
+
+def source_position(data, position_id):
+    text = data.decode('cp1250')
+    parts = re.split(r'(?m)^(-?)\[([^\]\r\n]+)\][ \t]*\r?$', text)
+    masters, matches = {}, []
+    active = None
+    version = None
+    for disabled, name, body in zip(parts[1::3], parts[2::3], parts[3::3]):
+        if name == 'POZYCJA' or name.startswith('ELEMENT '):
+            active = None
+        if disabled:
+            continue
+        d = fields(body)
+        if name == 'KOSZTORYS ATHENASOFT':
+            version = d.get('wf')
+        elif re.fullmatch(r'RMS ZEST \d+', name):
+            ref = name.split()[-1]
+            if ref in masters:
+                raise ValueError('Duplicate RMS master')
+            masters[ref] = d
+        elif name == 'POZYCJA' and d.get('id') == position_id:
+            active = (d, [])
+            matches.append(active)
+        elif active is not None and re.fullmatch(r'RMS \d+', name):
+            active[1].append((name.split()[-1], d))
+    if version != '4' or len(matches) != 1:
+        raise ValueError('Only unique wf=4 positions supported')
+    return (*matches[0], masters)
+
+
+def normalize(source, observation):
+    data = Path(source).read_bytes()
+    if digest(data) != observation['source_sha256']:
+        raise ValueError('Original ATH SHA mismatch')
+    pos, links, masters = source_position(data, observation['position_id'])
+    pd = pos.get('pd', '').split('\t')
+    if len(pd) != 7 or pd[5] or pd[6] != '1' or observation['modifiers']:
+        raise ValueError('Modified basis or position')
+    if pos.get('op', '') and any(v != '0' for v in pos['op'].split('\t')):
+        raise ValueError('Unsupported position flags')
+    if (key(dict(catalog_type=pd[1], catalog_no=pd[3], position_no=pd[4])) != key(observation)
+        or pd[0] != observation['publisher'] or pos.get('jm') != observation['unit_raw']
+        or pos.get('na') != observation['description'] or pos.get('ob') != observation['quantity']):
+        raise ValueError('Database/source position mismatch')
+    if not links or len({ref for ref, _ in links}) != len(links):
+        raise ValueError('Empty or repeated source RMS')
+    if len(links) != len(observation['rms']):
+        raise ValueError('Database/source RMS count mismatch')
+    q = number(pos['ob'])
+    if q <= 0:
+        raise ValueError('Nonpositive source quantity')
+    result, monetary, percent = [], {}, []
+    with localcontext() as ctx:
+        ctx.prec = 100
+        for (ref, raw), observed in zip(links, observation['rms']):
+            m = masters.get(ref)
+            if not m or (ref, raw.get('nz'), raw.get('np'), raw.get('il')) != (observed['rms_ref'], observed['norm_nz'], observed['np'], observed['amount_il']):
+                raise ValueError('Database/source link mismatch')
+            if (m.get('ty'), m.get('na'), m.get('id'), m.get('jm')) != (observed['type'], observed['resource_name'], observed['resource_id'], observed['resource_unit']):
+                raise ValueError('Database/source master mismatch')
+            nz = raw['nz'].split('\t')
+            if len(nz) != 3 or number(nz[0]) != number(nz[2]) or number(nz[1]) != 0:
+                raise ValueError('Nonneutral or formula norm')
+            n = number(nz[2]); amount = number(raw['il'])
+            typ = m['ty']; unit = m['jm']
+            item = dict(ref=ref, type=typ, name=m['na'], resource_id=m['id'], unit_raw=unit, unit_norm=str(n))
+            if typ in ('R','M','S') and not unit.startswith('%\t') and raw.get('np') == '1' and not raw.get('op'):
+                # Legacy exports may round displayed absolute amounts. Never copy them.
+                tolerance = min(Decimal('.005'), Decimal('.5') * Decimal(10) ** amount.as_tuple().exponent)
+                if abs(q*n - amount) > tolerance:
+                    raise ValueError('Source quantity times norm does not reconcile')
+                item['kind'] = 'absolute'
+                if typ == 'M':
+                    monetary[ref] = number(raw['wa'])
+            elif typ == 'M\t1' and unit.startswith('%\t') and raw.get('np') == '0' and raw.get('op') == 'M':
+                item['kind'] = 'percent'
+                percent.append((item, amount, number(raw['wa']), n))
+            else:
+                raise ValueError('Unsupported legacy link pattern')
+            result.append(item)
+        if len(percent) > 1:
+            raise ValueError('Multiple percentage bases require separate analysis')
+        for item, amount, value, n in percent:
+            expected = sum(monetary.values(), Decimal(0))*n/100
+            if expected <= 0 or abs(expected-amount) > Decimal('.01') or abs(expected-value) > Decimal('.01'):
+                raise ValueError('Historical percentage base does not reconcile')
+            item['base_refs'] = list(monetary)
+    return dict(status='OBSERVED_NEUTRAL_LEGACY_PATTERN_NOT_APPROVED', source_sha256=observation['source_sha256'],
+                source_position=observation['position_id'], source_basis=pd, source_unit=pos['jm'],
+                source_description=pos['na'], resources=result, prices_included=False)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--packet', type=Path, required=True)
+    p.add_argument('--source', type=Path, required=True)
+    p.add_argument('--target-position', required=True)
+    p.add_argument('--donor-position', required=True)
+    p.add_argument('--pair-id', required=True)
+    p.add_argument('--output', type=Path, required=True)
+    a = p.parse_args()
+    packet = json.loads(a.packet.read_text(encoding='utf-8'))
+    choices = [c['observation'] for row in packet['rows'] if row['position_id'] == a.target_position
+               for c in row['candidates'] if c['tier'] == 'EXACT_ID_EDITION_UNIT'
+               and c['observation']['pair_id'] == a.pair_id and c['observation']['position_id'] == a.donor_position]
+    if len(choices) != 1:
+        raise ValueError('Unique exact-identity candidate required')
+    report = normalize(a.source, choices[0])
+    report.update(target_sha256=packet['target_sha256'], target_position=a.target_position,
+                  packet_sha256=digest(a.packet.read_bytes()), pair_id=a.pair_id)
+    with a.output.open('x', encoding='utf-8') as f:
+        json.dump(report, f, ensure_ascii=False, indent=2)
+
+
+if __name__ == '__main__':
+    main()
