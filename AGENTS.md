@@ -66,7 +66,11 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    scenario scope only after review; explicit completion reason is required
    for an earlier incomplete donor. Scenario totals belong in JSON/CSV,
    not a claimed native catalogue total. Keep the full unpriced ATH intact.
-   See docs/AGENT_SCENARIO_PRICING.md. For native jobs without a donor stage,
+   See docs/AGENT_SCENARIO_PRICING.md. An explicitly requested mixed-price
+   ATH format probe may use the private scenario-book.json and delivery
+   bindings via docs/AGENT_SCENARIO_ATH_CALIBRATION.md. Do not treat the
+   probe as a qualified project total; native shared-master recalculation
+   and save/reopen acceptance are still required. For native jobs without a donor stage,
    resume via native_job_resume and price via native_full_pricing; use the
    explicit native Kz group for the tested single-group contract. Read back
    every output ATH and compare identities, source scope, RMS and amounts.
