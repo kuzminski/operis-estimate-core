@@ -262,6 +262,8 @@ def assess(db,c,row,evidence):
     x=dict(c)
     status=x["status"]
     x["catalog_status"]=status
+    from estimate.engineering_semantics import compare
+    x.update(compare(row["description"],x["description"]))
     # Keep catalog qualification and engineering warnings separate.
     a=diameters(row["description"]); b=diameters(x["description"])
     bounds=ranking.diameter_bounds(x["description"])
@@ -348,6 +350,9 @@ def assess(db,c,row,evidence):
                 x["edition"] and x["description"] and not any(t in core.norm(x["edition"]) for t in ("wycofan","nigdy nie zatwierdz")) and
                 (not source_edition or edition_key(source_edition)==edition_key(x["edition"])) and
                 not x["dimension_conflict"] and not x["material_conflict"] and not x["action_conflict"] and not x["cable_conflict"])
+    if x["semantic_conflicts"]:
+        for key in ("draft_eligible","source_basis_eligible","inferred_basis_review_eligible","experimental_probe_eligible"):
+            x[key]=False
     return x
 
 
