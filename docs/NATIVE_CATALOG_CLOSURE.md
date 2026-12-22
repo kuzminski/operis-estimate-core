@@ -250,3 +250,56 @@ rates, percentage materials, and explicit markup bases separately.
 Do not relabel an unqualified position by editing marker fields alone,
 and never manufacture a native checksum. The current native marker gate
 continues to fail closed. Prior revision 2f792bf passed both CI suites.
+
+
+## Multi-position pricing and agent resume — 2026-12-22
+
+New commands (private files outside Git):
+
+1. Prepare native price book from intact restored ATH:
+   `python tools/operis_v3/native_full_pricing.py template --source RESTORED.ath --report book.json`
+2. Resolve a reusable approved price library (resource identity is the
+   complete ty/na/id/jm tuple, including native variant and unit):
+   `python tools/operis_v3/native_price_match.py --source RESTORED.ath --library rates.json --region REGION --date YYYY-MM-DD --book book.json --report rate-match.json`
+   Each library resource contains identity, price, PLN currency,
+   PLN_NET_RESOURCE convention, region, valid_from, valid_until and an
+   approved evidence object (source, locator, license_basis, permitted_use,
+   approved). Equal general resource IDs are not enough to assign a rate.
+   Missing or duplicate applicable exact identities remain unresolved.
+3. For an agent job with a draft report, resume through the combined
+   acceptance and exception queue:
+   `python tools/operis_v3/native_job_resume.py --draft DRAFT.ath --draft-report draft.json --restored RESTORED.ath --library rates.json --scope scope.json --region REGION --date YYYY-MM-DD --book book.json --report resume.json`
+   Scope JSON: draft_sha256 and positions mapping (native position ID to
+   required_materials rules with label/all_of/none_of lists and independent
+   engineering_evidence). Rules must be based on the actual source scope,
+   not guessed from a catalogue label. The queue identifies missing or
+   altered native bases, material conflicts, missing engineering approval,
+   missing rates and calculation gates. Every original row/ID must reconcile.
+4. Calculate and optionally export:
+   `python tools/operis_v3/native_full_pricing.py price --source RESTORED.ath --book book.json --report pricing.json --ath PROBA_PRICED_NATIVE_JOB.ath --experimental-markups`
+   Omit --experimental-markups for a direct-cost ATH. No ATH emitted for an
+   incomplete/blocked job. The report retains the partial net and all blocked
+   rows; never substitute zero for an unknown price. Explicit zero is a
+   separately supplied scenario/evidenced decision.
+5. Native acceptance: open the new OPERIS ATH once, verify catalog navigation
+   and prices, percentage values, actual markup configuration and final
+   total. Save KSTX for the working copy; do not overwrite the restored source
+   or rely on repeated native ATH round-trips. Compare a subsequent export
+   for audit, including any known source-marker loss.
+
+The multi-position writer preserves observed pd/pd5, exact RMS identity,
+link IDs and np/op topology, not a reconstructed or fabricated catalogue
+entry. Percent arithmetic is a candidate calculation on the actual linked
+material values before markups. Kz on M, Kp on R+S and Z on R+S+Kp are
+allocated per link with Decimal half-up rounding. Native monetary rounding,
+nonzero percentage il/ij behavior and combined Kz/RS markup serialization
+remain unqualified; the fresh trial writer deliberately retains the observed
+zero-amount percent shape. Never call this output an accepted production
+estimate. All output filenames remain PROBA. The known valve-function
+conflict blocks evidenced pricing; only explicit format-only acknowledgment
+in a technical scenario allows testing it without approving its scope.
+
+Workflow invariant: preserve the first intact restored native export as
+read-only evidence. The index's permission-binding gate remains unchanged.
+Real BOQ geometry, cable cross-section, valve variants and material rates
+are not silently assumed. Source code/synthetic tests only in Git.
