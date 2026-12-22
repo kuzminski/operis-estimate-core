@@ -399,6 +399,28 @@ def apply_donors(job, choices, source_dir):
         copy_input(choices,out/"donor-choices.json")
         target=donor_target(s)
         packet_path=artifact(s,"donor_packet","donor-packet.json")
+        decision=read(out/"donor-choices.json")
+        technology=artifact(s,"technology","technology.json") if "technology" in s["active"] else None
+        assumptions={}
+        technology_rows={(r["source_locator"],r["parameter"]):r for r in read(technology)["rows"]} if technology else {}
+        selection=read(artifact(s,"handoff","selection.json"))
+        source_by_position={str(r["ath_position"]):str(r["page"])+":"+r.get("measurement",{}).get("source_locator",r["locator"]) for r in selection["rows"]}
+        for ident,choice in decision["choices"].items():
+            chosen=choice.get("technology_assumptions",[])
+            if not isinstance(chosen,list):
+                raise ValueError("Invalid technology assumption list")
+            if chosen and (not technology or decision.get("technology_report_sha256")!=core.digest(technology)):
+                raise ValueError("Technology assumptions must bind active technology report")
+            seen=set()
+            for item in chosen:
+                key=(source_by_position.get(ident),item["parameter"])
+                row=technology_rows.get(key)
+                if (key in seen or not row or row["status"]!="HISTORICAL_MAJORITY_SCENARIO"
+                    or item["value"]!=row["value"] or not isinstance(item.get("reason"),str) or not item["reason"].strip()):
+                    raise ValueError("Technology assumption must match a majority for this BOQ row")
+                seen.add(key)
+            if chosen:
+                assumptions[ident]=chosen
         data,report=apply(verify(rec),target,rec["sha256"],packet_path,
             out/"donor-choices.json",source_dir)
         verify(rec)
@@ -407,8 +429,9 @@ def apply_donors(job, choices, source_dir):
         with (out/"PROBA_DONOR_JOB.ath").open("xb") as f:f.write(data)
         if core.digest(out/"PROBA_DONOR_JOB.ath")!=report["output_sha256"]:
             raise ValueError("Donor output digest mismatch")
-        if "technology" in s["active"]:
-            report["technology_report_sha256"]=core.digest(artifact(s,"technology","technology.json"))
+        if technology:
+            report["technology_report_sha256"]=core.digest(technology)
+        report["technology_assumptions"]=assumptions
         write(out/"donor-report.json",report)
 
 
