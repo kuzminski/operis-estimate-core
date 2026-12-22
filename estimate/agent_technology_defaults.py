@@ -88,6 +88,11 @@ def extract(text):
             values.add(v)
     if values:
         result[parameter]=sorted(values,key=Decimal)
+    if kind=='bedding':
+        widths={length_m(*m.groups()) for m in re.finditer(WIDTH+LENGTH,s)
+                if not re.match(RANGE_TAIL,s[m.end():])}
+        if widths:
+            result['bedding_plan_width_m']=sorted(widths,key=Decimal)
     soil=set()
     # Do not interpret e.g. pavement traffic category as soil category.
     if re.search(r'\bgrunt\w*|\bziemi\w*|\bwykop\w*|\bzasyp\w*|\bprzewiert\w*',s):
@@ -131,7 +136,7 @@ def cohort(parameter, target, donor):
     return True
 
 
-def resolve_one(text, parameter, observations, proxies=()):
+def resolve_one(text, parameter, observations, proxies=(), context_text=''):
     explicit = extract(text).get(parameter, [])
     if explicit:
         return dict(status='BOQ_EXPLICIT' if len(explicit)==1 else 'BOQ_CONFLICT',
@@ -145,16 +150,17 @@ def resolve_one(text, parameter, observations, proxies=()):
     label=WIDTH if parameter in ('trench_width_m','bedding_plan_width_m') else THICK
     if re.search(label + r'(?:do\s+|od\s+|min\.?\s+|max\.?\s+|co\s+najmniej\s+)?\d',s):
         return dict(status='BOQ_DIMENSION_REVIEW', value=None, votes={}, evidence=[], assumption=False)
+    comparison_text=text+'; '+context_text if context_text else text
     by_document = defaultdict(list)
     if parameter=='bedding_plan_width_m':
         for row in proxies:
-            if cohort(parameter,text,row['description']):
+            if cohort(parameter,comparison_text,row['description']):
                 by_document[row['source_sha256']].append(([row['value']],row))
     else:
         for row in observations:
             if row.get('unit_raw','').split('\t')[0] not in ('m2','m3'):
                 continue
-            if cohort(parameter,text,row['description']):
+            if cohort(parameter,comparison_text,row['description']):
                 values = extract(row['description']).get(parameter,[])
                 if values:
                     by_document[row['source_sha256']].append((values,row))
@@ -219,9 +225,13 @@ def run(db, expected_sha, requests, source_dir=None):
             raise ValueError('Source locator and source text required')
         if parameter not in (*PARAMETERS,'soil_category') or (ident,parameter) in seen:
             raise ValueError('Unknown or duplicate technology request')
+        context=req.get('context_text','')
+        if not isinstance(context,str):
+            raise ValueError('Invalid context text')
         seen.add((ident,parameter))
         results.append(dict(source_locator=ident,source_text=text,parameter=parameter,
-                            **resolve_one(text,parameter,source,proxies)))
+                            context_locator=req.get('context_locator'),context_text=context,
+                            **resolve_one(text,parameter,source,proxies,context)))
     return dict(schema=POLICY,database_sha256=expected_sha.lower(),
                 policy=dict(minimum_documents=MIN_DOCUMENTS,strict_majority=True,
                             soil_source_only=True,automatic_geometry_change=False),
