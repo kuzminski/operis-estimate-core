@@ -1,5 +1,11 @@
 # OPERIS agent contract — catalog-first cost estimate
 
+For new jobs, use the private resumable workspace in docs/AGENT_WORKSPACE.md
+(`python -m estimate.agent_workspace --job PATH ...`). The calling bot owns
+engineering decisions and iterates on evidence. Return the best genuine ATH
+and concise exceptions, including a priced subset only if clearly separate
+from the full handoff. Never equate subset net with the job total.
+
 When the user asks for an ATH from a BOQ, the default is a native catalog
 workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
 

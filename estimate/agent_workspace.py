@@ -1,0 +1,400 @@
+"""Private, resumable agent job workspace. No LLM API key or service required.
+
+Run from the checkout using python -m estimate.agent_workspace --job PATH ...
+Agents make engineering choices; stages call the existing independent engines.
+All job data stays outside Git. Each successful stage is an immutable revision.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from contextlib import closing, contextmanager
+from pathlib import Path
+from estimate import agent_core as core, agent_draft as draft
+from estimate import agent_catalog_hybrid as hybrid, agent_workbench as workbench
+
+REPO = Path(__file__).resolve().parents[1]
+TOOLS = REPO / "tools" / "operis_v3"
+SCHEMA = "operis.agent-workspace.v1"
+ORDER = ("inspection", "catalog", "handoff", "native", "price_packet", "rates", "delivery")
+
+
+def read(path):
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def write(path, obj):
+    with Path(path).open("x", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2, default=str)
+
+
+def private(path):
+    path = Path(path).resolve()
+    if path == REPO or REPO in path.parents or any((p / ".git").exists() for p in (path, *path.parents)):
+        raise ValueError("Private job and source files must be outside Git worktrees")
+    return path
+
+
+def file_record(path):
+    path = private(path)
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    return dict(path=str(path), sha256=core.digest(path), bytes=path.stat().st_size)
+
+
+def verify(rec):
+    p = Path(rec["path"])
+    if not p.is_file() or p.stat().st_size != rec["bytes"] or core.digest(p) != rec["sha256"]:
+        raise ValueError("Input or revision changed: " + p.name)
+    return p
+
+
+def copy_input(path, dest):
+    src = file_record(path)
+    shutil.copyfile(src["path"], dest)
+    if core.digest(dest) != src["sha256"] or core.digest(src["path"]) != src["sha256"]:
+        raise ValueError("Source changed during copy")
+    return dest
+
+
+def native_tool(script, *args):
+    # No shell interpolation, no network, no package install in a job.
+    subprocess.run([sys.executable, str(TOOLS / script), *map(str, args)], cwd=REPO, check=True)
+
+
+def state_file(job):
+    return job / "state.json"
+
+
+def load(job):
+    s = read(state_file(job))
+    if s.get("schema") != SCHEMA or Path(s["job"]).resolve() != job:
+        raise ValueError("Invalid or relocated workspace; initialize a new job")
+    return s
+
+
+def save(job, s):
+    fd, name = tempfile.mkstemp(prefix=".state-", suffix=".json", dir=job)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(s, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(name, state_file(job))
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+@contextmanager
+def lock(job):
+    job = private(job)
+    if not job.is_dir():
+        raise FileNotFoundError(job)
+    path = job / ".write-lock"
+    try:
+        path.mkdir()
+    except FileExistsError:
+        raise RuntimeError("Job already has a writer (or stale lock); inspect before removing")
+    try:
+        yield
+    finally:
+        path.rmdir()
+
+
+def input_path(s, name, optional=False):
+    rec = s["inputs"].get(name)
+    if optional and rec is None:
+        return None
+    if rec is None:
+        raise ValueError("Missing job source: " + name)
+    return verify(rec)
+
+
+def artifact(s, stage, name):
+    if stage not in s["active"]:
+        raise ValueError("Run stage first: " + stage)
+    return verify(s["active"][stage]["files"][name])
+
+
+def check_active(s):
+    # A revision never silently resumes against edited or substituted files.
+    for stage in s["active"].values():
+        for rec in stage["files"].values():
+            verify(rec)
+
+
+def init(job, pdf, index, permission, archive=None, profile=None, authorization=None,
+         context=(), native_probe=None, native_reference=None):
+    job = private(job)
+    if bool(archive) != bool(profile) or (authorization and not archive):
+        raise ValueError("Archive and profile must be supplied together")
+    if bool(native_probe) != bool(native_reference):
+        raise ValueError("Both native reference files required")
+    inputs = {}
+    for key, path in dict(pdf=pdf, index=index, permission=permission, archive=archive,
+                          profile=profile, authorization=authorization,
+                          native_probe=native_probe, native_reference=native_reference).items():
+        if path is not None:
+            inputs[key] = file_record(path)
+    with closing(core.ro(index)) as db:
+        draft.open_meta(db, permission, export=True)
+        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise ValueError("Index integrity failure")
+    if native_probe:
+        draft.native_evidence(native_probe, native_reference)
+    if job.exists():
+        raise FileExistsError(job)
+    job.parent.mkdir(parents=True, exist_ok=True)
+    job.mkdir()
+    try:
+        (job / "inputs").mkdir()
+        (job / "runs").mkdir()
+        (job / "decisions").mkdir()
+        # Copy project documents and small policy files, reference large bases
+        # by hash instead of duplicating them for every job.
+        for key in ("pdf", "permission", "profile", "authorization", "native_probe", "native_reference"):
+            if key in inputs:
+                src = Path(inputs[key]["path"])
+                dest = job / "inputs" / (key + src.suffix)
+                copy_input(src, dest)
+                inputs[key] = file_record(dest)
+        for i, path in enumerate(context, 1):
+            dest = job / "inputs" / ("context-%03d" % i + Path(path).suffix)
+            copy_input(path, dest)
+            inputs["context-%03d" % i] = file_record(dest)
+        s = dict(schema=SCHEMA, job=str(job), inputs=inputs, active={}, history=[], sequence=0)
+        save(job, s)
+        with revision(job, "inspection") as (s, out):
+            info = draft.inspect_pdf(input_path(s, "pdf"))
+            write(out / "inspection.json", info)
+            write(out / "ledger.template.json", dict(pdf_sha256=info["pdf_sha256"], author="",
+                pages=[dict(page=p["page"], disposition="", expected_rows=None, reason="", rows=[])
+                       for p in info["pages"]]))
+    except BaseException:
+        shutil.rmtree(job)
+        raise
+    return status(job)
+
+
+@contextmanager
+def revision(job, stage):
+    job = private(job)
+    with lock(job):
+        s = load(job)
+        check_active(s)
+        # Bind every original source to its initial bytes. No external
+        # dataset upload or provider API is performed by this workspace.
+        for rec in s["inputs"].values():
+            verify(rec)
+        seq = s["sequence"] + 1
+        final = job / "runs" / ("%04d-%s" % (seq, stage))
+        if final.exists():
+            raise FileExistsError(final)
+        temp = Path(tempfile.mkdtemp(prefix=".stage-", dir=job / "runs"))
+        try:
+            yield s, temp
+            for rec in s["inputs"].values():
+                verify(rec)
+            check_active(s)
+            files = {}
+            for f in sorted(temp.rglob("*")):
+                if f.is_file():
+                    rel = f.relative_to(temp).as_posix()
+                    files[rel] = dict(file_record(f), path=str(final / rel))
+            if not files:
+                raise ValueError("Stage produced no files")
+            temp.rename(final)
+            entry = dict(sequence=seq, stage=stage, files=files)
+            downstream = ORDER[ORDER.index(stage):]
+            s["active"] = {k:v for k,v in s["active"].items() if k not in downstream}
+            s["active"][stage] = entry
+            s["history"].append(entry)
+            s["sequence"] = seq
+            save(job, s)
+        except BaseException:
+            shutil.rmtree(temp, ignore_errors=True)
+            raise
+
+
+def catalog_args(s):
+    return (input_path(s,"index"),input_path(s,"pdf"),input_path(s,"permission"),
+            input_path(s,"native_probe",True),input_path(s,"native_reference",True))
+
+
+def prepare(job, ledger, dense_sidecar=None, embedding_model=None, reranker_model=None, device="cpu"):
+    if bool(dense_sidecar) != bool(embedding_model):
+        raise ValueError("Dense sidecar and embedding model must be supplied together")
+    with revision(job, "catalog") as (s, out):
+        index,pdf,permit,probe,reference = catalog_args(s)
+        copy_input(ledger, out/"ledger.json")
+        dense = reranker = None
+        if dense_sidecar or reranker_model:
+            from estimate.agent_catalog_models import DenseIndex, Reranker
+            if dense_sidecar:
+                dense = DenseIndex(private(dense_sidecar), index, private(embedding_model), device, permission=permit)
+            if reranker_model:
+                reranker = Reranker(private(reranker_model), device)
+        review = draft.prepare(index,pdf,out/"ledger.json",permit,probe,reference,
+                               candidate_provider=hybrid.Retriever(dense,reranker))
+        if dense is not None and dense.index_sha256 != review["index_sha256"]:
+            raise ValueError("Dense index changed")
+        packet = dict(schema=hybrid.PACKET,review=review,
+            models=dict(dense=dense.manifest if dense else None,reranker_sha256=reranker.fingerprint if reranker else None),
+            state="CANDIDATES_ONLY_NOT_ENGINEERING_APPROVED")
+        write(out/"packet.json",packet)
+        write(out/"review.json",workbench.compact(packet))
+
+
+def refine(job, requests):
+    with revision(job, "catalog") as (s, out):
+        index,_,permit,probe,reference = catalog_args(s)
+        copy_input(artifact(s,"catalog","ledger.json"),out/"ledger.json")
+        copy_input(requests,out/"requests.json")
+        packet = workbench.refine(read(artifact(s,"catalog","packet.json")),
+            read(out/"requests.json"),index,permit,probe,reference)
+        write(out/"packet.json",packet)
+        write(out/"review.json",workbench.compact(packet))
+
+
+def export(job, decisions, allow_native_probe=False):
+    from estimate.agent_catalog_batch import run
+    with revision(job, "handoff") as (s, out):
+        index,pdf,permit,probe,reference = catalog_args(s)
+        packet = read(artifact(s,"catalog","packet.json"))
+        ledger = artifact(s,"catalog","ledger.json")
+        shards = []
+        for i, path in enumerate(decisions,1):
+            dest = out/("choices-%03d.json"%i)
+            copy_input(path,dest)
+            shards.append(read(dest))
+        plan = workbench.assemble(packet,shards,allow_native_probe)
+        write(out/"plan.json",plan)
+        run(index,pdf,ledger,permit,out/"plan.json",out/"PROBA_INCOMPLETE_JOB.ath",out/"selection.json",
+            probe=probe,restored=reference,allow_native_probe=allow_native_probe)
+
+
+def attach_native(job, restored):
+    with revision(job, "native") as (s,out):
+        original = artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath")
+        copy_input(restored,out/"restored.ath")
+        native_tool("audit_catalog_handoff.py","--draft",original,"--restored",out/"restored.ath",
+                    "--report",out/"native-audit.json")
+        r = read(out/"native-audit.json")
+        write(out/"scope.template.json",dict(draft_sha256=r["draft_sha256"],
+            restored_sha256=r["restored_sha256"],positions={
+                str(row["position_id"]):dict(required_materials=[],engineering_evidence=None)
+                for row in r["rows"] if row["status"] in ("RMS_OBSERVED","RMS_OBSERVED_PERCENT_REVIEW")}))
+
+
+def price_packet(job):
+    with revision(job,"price_packet") as (s,out):
+        native_tool("agent_price_workflow.py","packet","--ath",artifact(s,"native","restored.ath"),
+            "--archive",input_path(s,"archive"),"--profile",input_path(s,"profile"),
+            "--output",out/"price-packet.json")
+        packet = read(out/"price-packet.json")
+        write(out/"price-choices.template.json",dict(packet_sha256=hybrid.digest_json(packet),choices={}))
+
+
+def resolve_prices(job, decisions, authorization=None):
+    with revision(job,"rates") as (s,out):
+        copy_input(decisions,out/"price-choices.json")
+        copy_input(authorization or input_path(s,"authorization"),out/"authorization.json")
+        native_tool("agent_price_workflow.py","resolve","--ath",artifact(s,"native","restored.ath"),
+            "--archive",input_path(s,"archive"),"--packet",artifact(s,"price_packet","price-packet.json"),
+            "--authorization",out/"authorization.json","--decisions",out/"price-choices.json",
+            "--book",out/"price-book.json","--library",out/"rates.json","--report",out/"price-report.json")
+
+
+def deliver(job, scope, quotes=None):
+    with revision(job,"delivery") as (s,out):
+        copy_input(scope,out/"scope.json")
+        # A second native restoration invalidates the scope review, even if
+        # its catalogue basis and draft SHA happen to be unchanged.
+        restored = artifact(s,"native","restored.ath")
+        if read(out/"scope.json").get("restored_sha256") != core.digest(restored):
+            raise ValueError("Scope must bind the actual restored ATH")
+        rates = read(artifact(s,"rates","rates.json"))
+        if quotes:
+            copy_input(quotes,out/"quotes.json")
+            for r in read(out/"quotes.json")["resources"]:
+                if r not in rates["resources"]:
+                    rates["resources"].append(r)
+        write(out/"combined-rates.json",rates)
+        native_tool("agent_delivery.py","--draft",artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath"),
+            "--draft-report",artifact(s,"handoff","selection.json"),"--restored",restored,
+            "--library",out/"combined-rates.json","--scope",out/"scope.json",
+            "--profile",input_path(s,"profile"),"--output-dir",out)
+
+
+def status(job):
+    job = private(job)
+    s = load(job)
+    check_active(s)
+    for rec in s["inputs"].values():
+        verify(rec)
+    a = s["active"]
+    latest = next((k for k in reversed(ORDER) if k in a),None)
+    next_action = dict(inspection="READ_PDF_AND_WRITE_LEDGER",catalog="REVIEW_REFINE_OR_EXPORT",
+        handoff="RESTORE_RMS_IN_LICENSED_NORMA",native="REVIEW_NATIVE_RMS_AND_PREPARE_PRICES",
+        price_packet="CHOOSE_RESOURCE_PRICES",rates="WRITE_SCOPE_AND_DELIVER",
+        delivery="REVIEW_OUTPUT_IN_NORMA_AND_RESOLVE_EXCEPTIONS").get(latest)
+    result = dict(job=str(job),active_stage=latest,next_action=next_action,
+        inputs={k:v["path"] for k,v in s["inputs"].items()},
+        artifacts={k:{n:r["path"] for n,r in v["files"].items()} for k,v in a.items()},
+        revisions=len(s["history"]),production_approved=False)
+    if "handoff" in a:
+        r=read(artifact(s,"handoff","selection.json"))
+        result["catalog"]={k:r[k] for k in ("counts","source_rows","catalog_coverage","delivery_state")}
+    if "native" in a:
+        result["native"]=read(artifact(s,"native","native-audit.json"))["counts"]
+    if "delivery" in a:
+        r=read(artifact(s,"delivery","delivery.json"))
+        result["delivery"]={k:r[k] for k in ("state","priced_positions","total_positions","net","task_counts")}
+    return result
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--job",type=Path,required=True)
+    sub=p.add_subparsers(dest="command",required=True)
+    i=sub.add_parser("init")
+    for x in ("pdf","index","permission"):i.add_argument("--"+x,type=Path,required=True)
+    for x in ("archive","profile","authorization","native-probe","native-reference"):i.add_argument("--"+x,type=Path)
+    i.add_argument("--context",type=Path,action="append",default=[])
+    sub.add_parser("status")
+    prep=sub.add_parser("prepare");prep.add_argument("--ledger",type=Path,required=True)
+    for x in ("dense-sidecar","embedding-model","reranker-model"):prep.add_argument("--"+x,type=Path)
+    prep.add_argument("--device",default="cpu")
+    v=sub.add_parser("view");v.add_argument("--source");v.add_argument("--limit",type=int,default=12)
+    sub.add_parser("refine").add_argument("--requests",type=Path,required=True)
+    e=sub.add_parser("export");e.add_argument("--decisions",type=Path,action="append",required=True)
+    e.add_argument("--allow-native-probe",action="store_true")
+    sub.add_parser("attach-native").add_argument("--restored",type=Path,required=True)
+    sub.add_parser("price-packet")
+    q=sub.add_parser("resolve-prices");q.add_argument("--decisions",type=Path,required=True)
+    q.add_argument("--authorization",type=Path)
+    d=sub.add_parser("deliver");d.add_argument("--scope",type=Path,required=True)
+    d.add_argument("--quotes",type=Path)
+    a=p.parse_args();job=private(a.job)
+    if a.command=="init":
+        init(job,a.pdf,a.index,a.permission,a.archive,a.profile,a.authorization,a.context,a.native_probe,a.native_reference)
+    elif a.command=="prepare":
+        prepare(job,a.ledger,a.dense_sidecar,a.embedding_model,a.reranker_model,a.device)
+    elif a.command=="view":
+        s=load(job);check_active(s)
+        print(json.dumps(workbench.compact(read(artifact(s,"catalog","packet.json")),a.limit,a.source),ensure_ascii=False,indent=2))
+        return
+    elif a.command=="refine":refine(job,a.requests)
+    elif a.command=="export":export(job,a.decisions,a.allow_native_probe)
+    elif a.command=="attach-native":attach_native(job,a.restored)
+    elif a.command=="price-packet":price_packet(job)
+    elif a.command=="resolve-prices":resolve_prices(job,a.decisions,a.authorization)
+    elif a.command=="deliver":deliver(job,a.scope,a.quotes)
+    print(json.dumps(status(job),ensure_ascii=False,indent=2))
+
+
+if __name__=="__main__":
+    main()
