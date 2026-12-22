@@ -190,6 +190,68 @@ class WorkspaceTests(unittest.TestCase):
         ws.prepare(self.job,self.ledger)
         self.assertNotIn("technology",ws.load(self.job)["active"])
 
+    def test_donor_to_scenario_pricing(self):
+        self.prepare_export()
+        donors=self.p/"donors";donors.mkdir()
+        source=donors/"synthetic.ath"
+        source.write_bytes(("[KOSZTORYS ATHENASOFT]\nwf=4\n"
+            "[RMS ZEST 5]\nty=M\nna=TEST MATERIAL\t0\nid=100\t1\njm=szt.\t020\n"
+            "[RMS ZEST 14]\nty=M\t1\nna=TEST PERCENT\t0\nid=0000000\t1\njm=%\t147\n"
+            "[RMS ZEST 1]\nty=R\nna=TEST R\t0\nid=999\t1\njm=r-g\t149\n"
+            "[POZYCJA]\nid=10\npd=TEST\tKNR\t9-99 9999-01\t9-99\t9999-01\t\t1\n"
+            "na=Pipe PE DN 90\nob=1\njm=m\t040\n"
+            "[RMS 5]\nnz=1\t0\t1\nnp=1\nwa=10\nil=1\n"
+            "[RMS 14]\nnz=1,5\t0\t1,5\nnp=0\nop=M\nwa=0,15\nil=0,15\n"
+            "[RMS 1]\nnz=0,5\t0\t0,5\nnp=1\nwa=5\nil=0,5\n").encode("cp1250"))
+        db=self.p/"donors.sqlite"
+        with closing(sqlite3.connect(db)) as con,con:
+            con.executescript("""CREATE TABLE donor_source(pair_id,sha256,status);
+                CREATE TABLE positions(pair_id,position_id,publisher,catalog_type,catalog_no,position_no,description,unit_raw,basis_extra,basis_flag,quantity);
+                CREATE TABLE position_rms(pair_id,position_id,rms_ref,type,resource_name,resource_id,resource_unit,norm_nz,np,amount_il);
+                CREATE TABLE ath_position_context(pair_id,position_id,source_line,position_modifiers_json,rms_fields_json);""")
+            con.execute("INSERT INTO donor_source VALUES(?,?,?)",("s",core.digest(source),"ATH_ONLY_CANDIDATE"))
+            con.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?,?)",("s","10","TEST","KNR","9-99","9999-01","Pipe PE DN 90","m\t040","","1","1"))
+            for row in [("5","M","TEST MATERIAL\t0","100\t1","szt.\t020","1\t0\t1","1","1"),
+                        ("14","M\t1","TEST PERCENT\t0","0000000\t1","%\t147","1,5\t0\t1,5","0","0,15"),
+                        ("1","R","TEST R\t0","999\t1","r-g\t149","0,5\t0\t0,5","1","0,5")]:
+                con.execute("INSERT INTO position_rms VALUES(?,?,?,?,?,?,?,?,?,?)",("s","10",*row))
+            links=[dict(rms_ref=ref,line=i,fields=[]) for i,ref in enumerate(("5","14","1"),1)]
+            con.execute("INSERT INTO ath_position_context VALUES(?,?,?,?,?)",("s","10",1,"[]",json.dumps(links)))
+        ws.donor_packet(self.job,db,core.digest(db))
+        choices=ws.read(self.get("donor_packet","donor-choices.template.json"))
+        choice=dict(pair_id="s",donor_position="10",mode="EXACT_OBSERVATION",variant_reviewed=True,
+            scope_complete=True,reason="synthetic variant",scope_evidence="synthetic BOQ",review_note="scenario")
+        choices["choices"]={"1":choice}
+        cp=self.p/"donor-choice.json";ws.write(cp,choices)
+        ws.apply_donors(self.job,cp,donors)
+        ws.price_packet(self.job)
+        self.assertEqual(ws.read(self.get("price_packet","price-packet.json"))["source"]["ath_sha256"],core.digest(self.get("donor","PROBA_DONOR_JOB.ath")))
+        pp=self.p/"donor-price-choices.json";ws.write(pp,ws.read(self.get("price_packet","price-choices.template.json")))
+        ws.resolve_prices(self.job,pp)
+        scope=ws.read(self.get("donor","scope.template.json"))
+        scope["positions"]["1"].update(scope_complete=True,reason="synthetic complete operation")
+        scope_path=self.p/"donor-scope.json";ws.write(scope_path,scope)
+        ws.deliver(self.job,scope_path)
+        r=ws.status(self.job)["delivery"]
+        self.assertEqual(r["state"],"SCENARIO_VALUATION_REPORT_ONLY")
+        self.assertEqual(r["priced_positions"],1)
+        self.assertEqual(r["partial_net"],"114.30")
+        self.assertIsNone(r["net"]);self.assertIsNone(r["scenario_net"])
+        self.assertEqual(core.digest(self.get("delivery","PROBA_DONOR_UNPRICED_FULL.ath")),core.digest(self.get("donor","PROBA_DONOR_JOB.ath")))
+        self.assertNotIn(b"KATSRC_KATAL",self.get("donor","PROBA_DONOR_JOB.ath").read_bytes())
+        self.assertTrue(self.get("delivery","scenario-valuation.csv").exists())
+        before=ws.status(self.job)
+        scope["donor_report_sha256"]="0"*64
+        bad=self.p/"stale-donor-scope.json";ws.write(bad,scope)
+        with self.assertRaises(Exception):ws.deliver(self.job,bad)
+        self.assertEqual(ws.status(self.job),before)
+        # A new donor revision must invalidate the old price book and delivery.
+        choices["choices"]["2"]=dict(choice,mode="SCENARIO_ANALOGY",scope_complete=False)
+        cp2=self.p/"donor-choice2.json";ws.write(cp2,choices)
+        ws.apply_donors(self.job,cp2,donors)
+        self.assertNotIn("rates",ws.load(self.job)["active"])
+        self.assertNotIn("delivery",ws.load(self.job)["active"])
+
     def test_reject_git_worktree(self):
         with self.assertRaisesRegex(ValueError,"outside Git"):ws.private(ws.REPO/"private-jobs")
 
