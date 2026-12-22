@@ -188,3 +188,32 @@ existing RMS rate (no insertion, deletion, mode or markup change), save a
 separate ATH; then isolate markup configuration and a nonzero existing
 material rate in separate saves. Check native source flags and RMS identity
 after each step. No owner files, catalog data or project monetary data in Git.
+
+
+## Owner isolated labor-rate trial — 2026-12-22
+
+Owner reopened the previously restored unpriced ten-position ATH, changed
+only the existing labor rate and saved another native ATH. Direct byte-level
+field comparison confirms: same ten position IDs, codes, descriptions, units,
+quantities, position coefficients, 21 RMS masters and 42 link identities,
+norms, quantities and percent topology. Only the labor master's rate
+fields and monetary values changed; no new material or markup. Nevertheless
+all ten pd flags changed from 1 to 0 and pd5 from KATSRC_KATAL to
+KATSRC_UNDEF. This reproduces the source-status loss without markups or
+resource insertion. In contrast, the earlier priced single-position probe
+retained KATSRC_KATAL after quantity editing and native save.
+
+The isolated trial does not distinguish loss on opening a Norma-authored ATH,
+editing a rate, or resaving. Do not equate this marker change with confirmed
+loss of UI catalog functionality. Next minimal control: reopen the original
+restored unpriced ten-position ATH and save as a separate ATH without any
+edits or restoration. Then compare markers. If the no-op control retains
+KATSRC_KATAL, isolate price editing; if not, investigate the native ATH
+round-trip and a supported save/reopen workflow. Check actual catalog
+navigation/editability separately. No forced marker repair or checksum
+fabrication. Prefer a fresh OPERIS priced handoff from the intact restored
+native observation as an alternative experimental path, not a claim that
+the complete multi-position writer is qualified.
+
+The prior CI revision f613e67 passed both suites. No raw owner files or
+case-specific monetary data committed.
