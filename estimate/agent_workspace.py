@@ -19,7 +19,7 @@ from estimate import agent_catalog_hybrid as hybrid, agent_workbench as workbenc
 REPO = Path(__file__).resolve().parents[1]
 TOOLS = REPO / "tools" / "operis_v3"
 SCHEMA = "operis.agent-workspace.v1"
-ORDER = ("inspection", "catalog", "handoff", "native", "price_packet", "rates", "delivery")
+ORDER = ("inspection", "catalog", "handoff", "reference_packet", "native", "price_packet", "rates", "delivery")
 
 
 def read(path):
@@ -277,6 +277,46 @@ def export(job, decisions, allow_native_probe=False):
             probe=probe,restored=reference,allow_native_probe=allow_native_probe)
 
 
+def reference_packet(job):
+    with revision(job, "reference_packet") as (s,out):
+        native_tool("native_reference_seed.py","packet",
+            "--target",artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath"),
+            "--selection",artifact(s,"handoff","selection.json"),
+            "--probe",input_path(s,"native_probe"),"--reference",input_path(s,"native_reference"),
+            "--output",out/"reference-packet.json")
+        packet=read(out/"reference-packet.json")
+        write(out/"reference-choices.template.json",dict(packet_sha256=hybrid.digest_json(packet),choices={}))
+
+
+def scope_template(out,r):
+    write(out/"scope.template.json",dict(draft_sha256=r["draft_sha256"],
+        restored_sha256=r["restored_sha256"],positions={
+            str(row["position_id"]):dict(required_materials=[],engineering_evidence=None)
+            for row in r["rows"] if row["status"] in ("RMS_OBSERVED","RMS_OBSERVED_PERCENT_REVIEW")}))
+
+
+def seed_rms(job, choices):
+    with revision(job, "native") as (s,out):
+        copy_input(choices,out/"reference-choices.json")
+        native_tool("native_reference_seed.py","seed",
+            "--target",artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath"),
+            "--selection",artifact(s,"handoff","selection.json"),
+            "--probe",input_path(s,"native_probe"),"--reference",input_path(s,"native_reference"),
+            "--packet",artifact(s,"reference_packet","reference-packet.json"),
+            "--choices",out/"reference-choices.json",
+            "--output",out/"PROBA_REFERENCE_RMS_JOB.ath","--report",out/"reference-seed.json")
+        r=read(out/"reference-seed.json")
+        write(out/"native-origin.json",dict(origin=r["origin"],ath_sha256=r["ath_sha256"],
+            seeded_positions=r["seeded_positions"],native_ui_acceptance="REQUIRED"))
+        write(out/"native-audit.json",r["native_audit"])
+        scope_template(out,r["native_audit"])
+
+
+def restored_artifact(s):
+    name="PROBA_REFERENCE_RMS_JOB.ath" if "PROBA_REFERENCE_RMS_JOB.ath" in s["active"]["native"]["files"] else "restored.ath"
+    return artifact(s,"native",name)
+
+
 def attach_native(job, restored):
     with revision(job, "native") as (s,out):
         original = artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath")
@@ -284,15 +324,13 @@ def attach_native(job, restored):
         native_tool("audit_catalog_handoff.py","--draft",original,"--restored",out/"restored.ath",
                     "--report",out/"native-audit.json")
         r = read(out/"native-audit.json")
-        write(out/"scope.template.json",dict(draft_sha256=r["draft_sha256"],
-            restored_sha256=r["restored_sha256"],positions={
-                str(row["position_id"]):dict(required_materials=[],engineering_evidence=None)
-                for row in r["rows"] if row["status"] in ("RMS_OBSERVED","RMS_OBSERVED_PERCENT_REVIEW")}))
+        write(out/"native-origin.json",dict(origin="OPERATOR_SUPPLIED_ATH_OBSERVATION",ath_sha256=r["restored_sha256"],native_ui_acceptance="NOT_INDEPENDENTLY_OBSERVED"))
+        scope_template(out,r)
 
 
 def price_packet(job):
     with revision(job,"price_packet") as (s,out):
-        native_tool("agent_price_workflow.py","packet","--ath",artifact(s,"native","restored.ath"),
+        native_tool("agent_price_workflow.py","packet","--ath",restored_artifact(s),
             "--archive",input_path(s,"archive"),"--profile",input_path(s,"profile"),
             "--output",out/"price-packet.json")
         packet = read(out/"price-packet.json")
@@ -303,7 +341,7 @@ def resolve_prices(job, decisions, authorization=None):
     with revision(job,"rates") as (s,out):
         copy_input(decisions,out/"price-choices.json")
         copy_input(authorization or input_path(s,"authorization"),out/"authorization.json")
-        native_tool("agent_price_workflow.py","resolve","--ath",artifact(s,"native","restored.ath"),
+        native_tool("agent_price_workflow.py","resolve","--ath",restored_artifact(s),
             "--archive",input_path(s,"archive"),"--packet",artifact(s,"price_packet","price-packet.json"),
             "--authorization",out/"authorization.json","--decisions",out/"price-choices.json",
             "--book",out/"price-book.json","--library",out/"rates.json","--report",out/"price-report.json")
@@ -314,7 +352,7 @@ def deliver(job, scope, quotes=None):
         copy_input(scope,out/"scope.json")
         # A second native restoration invalidates the scope review, even if
         # its catalogue basis and draft SHA happen to be unchanged.
-        restored = artifact(s,"native","restored.ath")
+        restored = restored_artifact(s)
         if read(out/"scope.json").get("restored_sha256") != core.digest(restored):
             raise ValueError("Scope must bind the actual restored ATH")
         rates = read(artifact(s,"rates","rates.json"))
@@ -339,7 +377,7 @@ def status(job):
     a = s["active"]
     latest = next((k for k in reversed(ORDER) if k in a),None)
     next_action = dict(inspection="READ_PDF_AND_WRITE_LEDGER",catalog="REVIEW_REFINE_OR_EXPORT",
-        handoff="RESTORE_RMS_IN_LICENSED_NORMA",native="REVIEW_NATIVE_RMS_AND_PREPARE_PRICES",
+        handoff="REFERENCE_PACKET_OR_RESTORE_RMS_IN_LICENSED_NORMA",reference_packet="CHOOSE_REFERENCE_RMS_OR_RESTORE_IN_NORMA",native="REVIEW_NATIVE_RMS_AND_PREPARE_PRICES",
         price_packet="CHOOSE_RESOURCE_PRICES",rates="WRITE_SCOPE_AND_DELIVER",
         delivery="REVIEW_OUTPUT_IN_NORMA_AND_RESOLVE_EXCEPTIONS").get(latest)
     result = dict(job=str(job),active_stage=latest,next_action=next_action,
@@ -351,6 +389,7 @@ def status(job):
         result["catalog"]={k:r[k] for k in ("counts","source_rows","catalog_coverage","delivery_state")}
     if "native" in a:
         result["native"]=read(artifact(s,"native","native-audit.json"))["counts"]
+        result["native_origin"]=read(artifact(s,"native","native-origin.json"))
     if "delivery" in a:
         r=read(artifact(s,"delivery","delivery.json"))
         result["delivery"]={k:r[k] for k in ("state","priced_positions","total_positions","net","task_counts")}
@@ -373,6 +412,8 @@ def main():
     sub.add_parser("refine").add_argument("--requests",type=Path,required=True)
     e=sub.add_parser("export");e.add_argument("--decisions",type=Path,action="append",required=True)
     e.add_argument("--allow-native-probe",action="store_true")
+    sub.add_parser("reference-packet")
+    sub.add_parser("seed-rms").add_argument("--choices",type=Path,required=True)
     sub.add_parser("attach-native").add_argument("--restored",type=Path,required=True)
     sub.add_parser("price-packet")
     q=sub.add_parser("resolve-prices");q.add_argument("--decisions",type=Path,required=True)
@@ -390,6 +431,8 @@ def main():
         return
     elif a.command=="refine":refine(job,a.requests)
     elif a.command=="export":export(job,a.decisions,a.allow_native_probe)
+    elif a.command=="reference-packet":reference_packet(job)
+    elif a.command=="seed-rms":seed_rms(job,a.choices)
     elif a.command=="attach-native":attach_native(job,a.restored)
     elif a.command=="price-packet":price_packet(job)
     elif a.command=="resolve-prices":resolve_prices(job,a.decisions,a.authorization)

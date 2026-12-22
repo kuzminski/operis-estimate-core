@@ -63,6 +63,29 @@ catalog ID or norm. Open a copy in licensed Norma STANDARD, restore all
 possible RMS and save the first native ATH separately. The current headless
 code cannot invoke Norma or decode proprietary native norm BLOBs.
 
+### Optional headless RMS reuse
+
+When the job was initialized with a genuine original probe and its first
+native restoration, the agent can reuse exact, neutral, same-unit RMS
+observations. Run reference-packet, inspect each donor description, resources,
+numeric norms and variant signature, then fill reference-choices.template.json.
+Each selected position uses donor_position, variant_confirmed:true, reason,
+and material_evidence explaining why the actual job variant matches. Do not
+select mismatching material, unknown technology or contradictory scope.
+
+    python -m estimate.agent_workspace --job D:/OPERIS_JOBS/JOB01 reference-packet
+    python -m estimate.agent_workspace --job D:/OPERIS_JOBS/JOB01 seed-rms --choices REFERENCE_CHOICES.json
+
+The generated PROBA_REFERENCE_RMS_JOB.ath contains ALL original positions,
+with RMS only on selected exact reference rows. Unseeded positions have no
+RMS. Numeric absolute amounts are recalculated from actual observed neutral
+norms and target quantities; percent topology is remapped, and no old prices
+are carried. The artifact is explicitly an OPERIS reference trial, not a
+Norma native save. It may proceed to price-packet and partial pricing, or
+be replaced by an actual native restore via attach-native. The price and
+engineering review remain mandatory; complete Norma acceptance is separate.
+This mechanism does not extract catalog norm BLOBs or reuse modified norms.
+
     python -m estimate.agent_workspace --job D:/OPERIS_JOBS/JOB01 attach-native --restored RESTORED.ath
     python -m estimate.agent_workspace --job D:/OPERIS_JOBS/JOB01 price-packet
 
