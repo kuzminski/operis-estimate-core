@@ -37,6 +37,11 @@ class LegacyDBFTests(unittest.TestCase):
         self.assertIsNone(specification("rury PE fi 90 mm","Rura PE do wody 63x5,8 mm","Rurociąg wodociągowy"))
         self.assertIsNotNone(specification("rury PE fi 90 mm","Rura PE do wody 90x8,2 mm","Rurociąg wodociągowy"))
         self.assertIsNone(specification("prościarka do rur PE","Prościarka do prętów"))
+    def test_actual_material_identity_conflicts(self):
+        self.assertIsNone(specification('kształtki żeliwne "F" fi 80 mm',"Kształtka silikatowa 80 mm"))
+        self.assertIsNone(specification("obudowy żeliwne do zasuw fi 80 mm","Obudowa bezpieczników 80"))
+        self.assertIsNone(specification("folia aluminiowa","Folia elastyczna w płynie"))
+        self.assertIsNone(specification("zawór przelotowy 50 mm","Zawór przelotowy fi 15 mm"))
     def test_read_archive_and_resolve(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);z=p/"source.zip";ath=p/"source.ath"
