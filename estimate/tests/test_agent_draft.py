@@ -187,3 +187,48 @@ class AgentDraftTests(unittest.TestCase):
         self.assertEqual(report["norms_verified"],0)
         self.db.execute("UPDATE native_flags SET mask=mask|512 WHERE id='b'")
         with self.assertRaises(ValueError): render_draft(self.db,review,decisions,"TEST",{})
+
+
+    def test_interpolation_probe_is_explicit_and_never_qualified(self):
+        from estimate.agent_catalog_enrichment import FLAG_ORDER
+        from estimate.agent_catalog_rank import propose_decisions
+        self.db.executescript("""
+            CREATE TABLE native_flags(id,mask,root_match);
+            CREATE TABLE native_units(raw_unit,unit_key,unit_code);
+            INSERT INTO native_units VALUES ('m','m','040');
+        """)
+        mask=1<<FLAG_ORDER.index("interpolation")
+        self.db.execute("INSERT INTO native_flags VALUES ('b',?,1)",(mask,))
+        review=self.review()
+        row=review["items"][0]
+        c=assess(self.db,self.db.execute("SELECT * FROM entries WHERE id='b'").fetchone(),row,{})
+        self.assertTrue(c["experimental_probe_eligible"])
+        self.assertFalse(c["draft_eligible"])
+        self.assertFalse(c["inferred_basis_review_eligible"])
+        row["candidates"]=[dict(c,exact_description=True,rank_score=1)]
+        self.assertEqual(propose_decisions(review)["choices"][row["id"]]["action"],"defer")
+        p=propose_decisions(review,allow_native_probe=True)
+        self.assertEqual(p["choices"][row["id"]]["action"],"native_probe")
+        data,report=render_draft(self.db,review,p,"TEST",{})
+        self.assertIn("9999-02",data.decode("cp1250"))
+        self.assertEqual(report["counts"]["EXPERIMENTAL_NATIVE_PROBE"],1)
+        self.assertEqual(report["norms_verified"],0)
+        self.db.execute("UPDATE native_flags SET mask=mask|512 WHERE id='b'")
+        with self.assertRaises(ValueError): render_draft(self.db,review,p,"TEST",{})
+
+    def test_joint_alias_resolves_dictionary_but_remains_pending(self):
+        self.db.executescript("""
+            CREATE TABLE native_flags(id,mask,root_match);
+            CREATE TABLE native_units(raw_unit,unit_key,unit_code);
+            INSERT INTO native_units VALUES ('zlacze','zlacze','171');
+            UPDATE entries SET description='Połączenie rur PE DN 90',raw_unit='złącz.',unit_key='zlacz.',unit_code='' WHERE id='b';
+            INSERT INTO native_flags VALUES ('b',1,1);
+        """)
+        row=dict(description="Połączenie rur PE DN 90",unit="złącz.")
+        self.assertEqual(unit_for(self.db,row)["unit_code"],"171")
+        c=assess(self.db,self.db.execute("SELECT * FROM entries WHERE id='b'").fetchone(),row,{})
+        self.assertTrue(c["inferred_basis_review_eligible"])
+        self.assertFalse(c["draft_eligible"])
+        self.assertIsNone(unit_for(self.db,dict(row,unit="szt.")))
+        self.db.execute("INSERT INTO native_units VALUES ('zlacza','zlacza','999')")
+        self.assertIsNone(unit_for(self.db,row))
