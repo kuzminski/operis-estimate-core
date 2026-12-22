@@ -2,7 +2,7 @@
 
 Install numpy and sentence-transformers in a separate environment. Explicit
 local model directories only; no downloads or remote model code. E5 mode adds
-query/passsage prefixes; plain mode leaves the text unchanged.
+query/passage prefixes; plain mode leaves the text unchanged.
 """
 import argparse
 import hashlib
@@ -96,7 +96,7 @@ def build(index, permission, model_path, output, mode="e5", device="cpu", batch=
 
 
 class DenseIndex:
-    def __init__(self, sidecar, index, model_path, device="cpu"):
+    def __init__(self, sidecar, index, model_path, device="cpu", *, permission):
         import numpy as np
         sidecar = Path(sidecar)
         self.manifest = draft.read_json(sidecar/"manifest.json")
@@ -118,6 +118,7 @@ class DenseIndex:
             raise ValueError("Dense sidecar shape/identity mismatch")
         # A self-consistent manifest is not proof of correct ID ordering.
         with closing(core.ro(index)) as db:
+            draft.open_meta(db, permission)
             actual = db.execute("SELECT id,unit_key FROM entries ORDER BY id")
             for i, row in enumerate(actual):
                 if i >= len(self.ids) or (row["id"],row["unit_key"]) != (self.ids[i],self.units[i]):

@@ -194,7 +194,7 @@ def candidates(master,rows,region,limit=8,context=""):
         strong=bool(exact and not code.endswith("99") and spec["head_match"]
             and not spec["dimension_unconfirmed"] and numeric_values(name)<=numeric_values(x["name"])
             and len(shared)>=2 and len(shared)/max(1,len(q))>=0.60)
-        quality="EXACT_CODE_NAME_UNIT" if exact and same else "EXACT_CODE_COMPATIBLE" if strong else "EXACT_CODE_REVIEW" if exact else "SPECIFICATION_REVIEW"
+        quality="EXACT_CODE_NAME_UNIT" if exact and same and not code.endswith("99") else "EXACT_CODE_COMPATIBLE" if strong else "EXACT_CODE_REVIEW" if exact else "SPECIFICATION_REVIEW"
         ranked.append((not exact,not same,-score,x["table"]=="CP",x["locator"],dict(x,score=round(score,6),quality=quality,
             **spec)))
     ordered=[x[-1] for x in sorted(ranked,key=lambda x:x[:-1])]
@@ -212,9 +212,11 @@ def report(ath,zip_path,folder,period,region,limit=8):
             if "resource" not in l:raise ValueError("Dangling RMS")
             if l["ref"] in masters and masters[l["ref"]]!=l["resource"]:raise ValueError("Conflicting RMS")
             masters[l["ref"]]=l["resource"];contexts[l["ref"]].append(p["description"])
+    by_type_unit=defaultdict(list)
+    for x in rows:by_type_unit[(x["type"],x["unit_code"])].append(x)
     results=[]
     for ref,m in masters.items():
-        results.append(dict(ref=ref,identity=m,context=contexts[ref],**candidates(m,rows,region,limit,context=" ".join(contexts[ref]))))
+        results.append(dict(ref=ref,identity=m,context=contexts[ref],**candidates(m,by_type_unit[(m["ty"].split("\t")[0],m["jm"].split("\t")[-1])],region,limit,context=" ".join(contexts[ref]))))
     return dict(ath_sha256=obs["source_sha256"],archive_sha256=sha(zip_path),folder=folder,period_suffix=period,
         region=region,source_counts=dict(Counter(x["table"] for x in rows)),matches=results,
         counts=dict(Counter(x["status"] for x in results)),approved_prices=0,
@@ -245,7 +247,10 @@ def resolve(ath,zip_path,folder,period,region,day,policy):
         if row["status"]=="PERCENT_DERIVED":continue
         choice=choices.get(ref,{})
         cand=None;override=None
-        if "owner_price" in choice:
+        if choice.get("defer") is True:
+            if set(choice)!={"defer","reason"}:raise ValueError("Defer cannot include price selection")
+            txt(choice["reason"])
+        elif "owner_price" in choice:
             if row["identity"]["ty"]!="R\t0":raise ValueError("Owner labor override only; other rates require priced evidence")
             override=dec(choice["owner_price"]);ev=evidence(choice["evidence"])
         elif choice:

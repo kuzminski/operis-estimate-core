@@ -89,6 +89,36 @@ license grant. The baseline works without models.
    propose candidate locators but must never assert absent approvals or
    supplier evidence. Missing prices remain in the exception queue.
 
+## Price packet and repeatable profile
+
+After native RMS restore, create a private profile JSON with fields:
+period_suffix (actual quarter), folder (base variant, not the a suffix),
+valuation_date (inside that quarter), region, convention
+(PLN_NET_RESOURCE_WITHOUT_KZ), labor_rate (positive decimal string), and
+policy {kp, kz, z, base:"RS"} (decimal percentage strings). This does
+not certify that the supplied archive convention is correct.
+
+    python tools/operis_v3/agent_price_workflow.py packet --ath RESTORED.ath --archive SOURCE.zip --profile profile.json --output price-packet.json
+
+The packet contains exact candidates and a queue for ambiguous/missing
+prices. It does not assert approval. Authorization JSON must bind
+archive_sha256, convention, source_evidence and labor_evidence; both
+evidence objects must be explicitly approved with real source/locator,
+license_basis and permitted_use. Agent decisions bind packet_sha256
+printed by the packet command, plus choices keyed by native RMS ref
+(the exact candidate locator and evidence, or defer:true with reason).
+Producer offers require offer_unit_vat_kz_verified:true. Unique qualified
+exact prices and approved owner labor rate resolve automatically; missing
+or ambiguous prices stay unresolved.
+
+    python tools/operis_v3/agent_price_workflow.py resolve --ath RESTORED.ath --archive SOURCE.zip --packet price-packet.json --authorization price-authorization.json --decisions price-choices.json --book price-book.json --library rates.json --report price-report.json
+
+Pass rates.json and --profile profile.json to native_job_resume (same
+region/date) so markups are not reset to defaults. Use its independent
+engineering and native calculation gates. For a contemporary price use
+evidenced current quotes through the existing exact-identity rate library,
+not historical price escalation guessed by the bot.
+
 ## Benchmark
 
 The previous diagnostic BOQ benchmark contains proposals, not gold labels.

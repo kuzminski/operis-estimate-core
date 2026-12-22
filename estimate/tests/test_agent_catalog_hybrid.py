@@ -34,6 +34,13 @@ class HybridTest(unittest.TestCase):
         self.assertEqual(w["explicit_dn"],["80"])
         self.assertEqual(w["explicit_od"],["90"])
 
+    def test_dimension_namespace_guard(self):
+        from estimate.engineering_semantics import diameter_namespace_conflict
+        self.assertTrue(diameter_namespace_conflict("zasuwa DN80","rura OD80"))
+        self.assertTrue(diameter_namespace_conflict("DN80","DN90 OD80"))
+        self.assertFalse(diameter_namespace_conflict("DN80","DN80"))
+        self.assertFalse(diameter_namespace_conflict("DN80","DN50-100"))
+
     def test_compile_scope_and_binding(self):
         p=packet()
         plan=compile_plan(p,choices(p))

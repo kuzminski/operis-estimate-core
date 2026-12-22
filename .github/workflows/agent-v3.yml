@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'tools/operis_v3/**'
+      - 'estimate/agent_*.py'
+      - 'docs/AGENT_HYBRID_CATALOG.md'
       - '.github/workflows/agent-v3.yml'
   workflow_dispatch:
 permissions:
@@ -29,5 +31,6 @@ jobs:
             tools/operis_v3/*.py
             AGENTS.md
             docs/AGENT_AUTONOMY.md
+            docs/AGENT_HYBRID_CATALOG.md
           retention-days: 1
           if-no-files-found: error

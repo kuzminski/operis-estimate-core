@@ -284,6 +284,9 @@ def assess(db,c,row,evidence):
         x["dimension_conflict"]=bool(a and b and not a.issubset(b))
         x["dimension_unconfirmed"]=bool(a and not b)
         x["dimension_range_match"]=False
+    from estimate.engineering_semantics import diameter_namespace_conflict
+    x["dimension_namespace_conflict"]=diameter_namespace_conflict(row["description"],x["description"])
+    x["dimension_conflict"]|=x["dimension_namespace_conflict"]
     groups=(
         ("pe","pehd","hdpe"),("pvc","pcv"),("stal","stalowy","stalowe","stalowych"),
         ("zeliwo","zeliwny","zeliwne","zeliwnych"),("pp","polipropylen"),

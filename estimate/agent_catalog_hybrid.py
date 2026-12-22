@@ -304,7 +304,7 @@ def main():
         if a.dense_sidecar or a.reranker_model:
             from estimate.agent_catalog_models import DenseIndex, Reranker
             if a.dense_sidecar:
-                dense = DenseIndex(a.dense_sidecar, a.index, a.embedding_model, a.device)
+                dense = DenseIndex(a.dense_sidecar, a.index, a.embedding_model, a.device, permission=a.permission)
             if a.reranker_model:
                 reranker = Reranker(a.reranker_model, a.device)
         review = draft.prepare(a.index, a.pdf, a.ledger, a.permission, a.native_probe,

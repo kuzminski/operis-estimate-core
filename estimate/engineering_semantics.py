@@ -69,6 +69,39 @@ def profile(text):
     tags={k for k,p in GENERIC.items() if re.search(p,s)}
     return roles,tags
 
+def typed_diameters(text):
+    """Recognize explicitly named nominal and outside diameter namespaces.
+
+    Generic fi/diameter is deliberately not assigned to either namespace.
+    Multi-value fittings retain every explicitly supplied endpoint.
+    """
+    s=core.norm(text).replace(",",".")
+    number=r"(\d+(?:\.\d+)?(?:\s*[/x×]\s*\d+(?:\.\d+)?)*)"
+    prefixes={
+        "DN":r"(?:\bdn(?=\s|[:=\d])|\bsrednic\w*\s+nominaln\w*)",
+        "OD":r"(?:\bod(?=\s|[:=\d])|\bsr\.?\s+zewn\w*|\bsrednic\w*\s+zewn\w*)",
+    }
+    out={}
+    for kind,prefix in prefixes.items():
+        values=set()
+        for m in re.finditer(prefix+r"\s*(?:[:=]\s*)?"+number,s):
+            values.update(re.findall(r"\d+(?:\.\d+)?",m[1]))
+        if values:out[kind]=values
+    return out
+
+
+def diameter_namespace_conflict(source,candidate):
+    a,b=typed_diameters(source),typed_diameters(candidate)
+    if not a or not b:return False
+    # A numerical match in different explicitly named namespaces is not evidence.
+    shared=set(a)&set(b)
+    if not shared:return True
+    # For exact single/multi-value dimensions, enforce a shared namespace.
+    # Ranges are left to the existing range validator rather than misread here.
+    if re.search(r"\d\s*(?:-|–|do)\s*\d",core.norm(candidate)):
+        return False
+    return any(not a[k]<=b[k] for k in shared)
+
 def compare(source,candidate):
     a,at=profile(source);b,bt=profile(candidate)
     conflicts=[]
