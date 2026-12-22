@@ -98,7 +98,9 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
         ranked.append(a)
     def order(a):
         conflict=any(a.get(k) for k in ("dimension_conflict","material_conflict","action_conflict","cable_conflict","semantic_conflicts"))
-        return (conflict,not a["exact_description"],not a["search_hint_match"],-a["rank_score"],a["code"],a["edition"],a["id"])
+        native_supported=bool(core.BASIS.fullmatch(a["code"]))
+        eligible=any(a.get(k) for k in ("draft_eligible","source_basis_eligible","inferred_basis_review_eligible","experimental_probe_eligible"))
+        return (conflict,not native_supported,not eligible,not a["exact_description"],not a["search_hint_match"],-a["rank_score"],a["code"],a["edition"],a["id"])
     return sorted(ranked,key=order)[:limit]
 
 
@@ -130,8 +132,8 @@ def propose_decisions(review, author="OPERIS catalog-first agent", *, allow_nati
             if len(exact)==1 and eligible(exact[0]):
                 selected=exact[0];reason="Unique exact description and compatible native unit; draft pending Norma"
             elif not exact and valid:
-                ordered=sorted(valid,key=lambda x:(-x.get("rank_score",0),x["id"]))
-                c=ordered[0]; runner=ordered[1].get("rank_score",0) if len(ordered)>1 else 0
+                ordered=sorted([x for x in valid if eligible(x)],key=lambda x:(-x.get("rank_score",0),x["id"]))
+                c=ordered[0] if ordered else {}; runner=ordered[1].get("rank_score",0) if len(ordered)>1 else 0
                 if eligible(c) and ((c.get("role_confirmed") and c.get("lexical_score",0)>=0.60 and c.get("rank_score",0)>=0.70 and c["rank_score"]-runner>=0.12) or (c.get("rank_score",0)>=0.86 and c["rank_score"]-runner>=0.15)):
                     selected=c;reason="Strong separated lexical match; engineering and native RMS review required"
         if selected:
