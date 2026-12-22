@@ -110,8 +110,11 @@ def service(text):
 
 
 def diameter(text):
-    return set(('OD' if kind.startswith(('od','sr','srednic')) else kind.upper(), value)
-               for kind,value in re.findall(r'\b(dn|od|fi|sr\.\s*zewn\w*\.?|srednic\w*\s+zewn\w*)\s*[:=]?\s*(\d+)\b', folded(text)))
+    s=folded(text)
+    result=set(('OD' if kind.startswith(('sr','srednic')) else kind.upper(),value)
+               for kind,value in re.findall(r'\b(dn|fi|sr\.\s*zewn\w*\.?|srednic\w*\s+zewn\w*)\s*[:=]?\s*(\d+)\b',s))
+    result.update(('OD',value) for value in re.findall(r'\bOD\s*[:=]?\s*(\d+)\b',text))
+    return result
 
 
 def cohort(parameter, target, donor):
@@ -140,7 +143,7 @@ def resolve_one(text, parameter, observations, proxies=()):
     # absent parameter. Never overwrite it with a historical default.
     s=folded(text)
     label=WIDTH if parameter in ('trench_width_m','bedding_plan_width_m') else THICK
-    if re.search(label,s) and re.search(r'\d',s):
+    if re.search(label + r'(?:do\s+|od\s+|min\.?\s+|max\.?\s+|co\s+najmniej\s+)?\d',s):
         return dict(status='BOQ_DIMENSION_REVIEW', value=None, votes={}, evidence=[], assumption=False)
     by_document = defaultdict(list)
     if parameter=='bedding_plan_width_m':
