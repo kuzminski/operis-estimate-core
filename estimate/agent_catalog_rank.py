@@ -24,8 +24,25 @@ def unit_keys(value):
 
 
 def cable_sections(description):
-    return set(re.findall(r"\b(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)\b",
-                          core.norm(description).replace(",",".")))
+    s=core.norm(description).replace(",",".")
+    if not re.search(r"\b(?:kabl[a-z]*|przewod[a-z]*|yky|ydy|yaky)\b",s):
+        return set()
+    return set(re.findall(r"(?<![\w])(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)(?![\w])",s))
+
+def diameter_bounds(description):
+    """Recognize only explicit diameter context, not layer thickness/length.
+    Return range endpoints, without converting nominal DN to outer diameter.
+    """
+    s=core.norm(description).replace(",",".")
+    prefix=r"(?:\bdn\b|\bfi\b|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn|nom)[a-z]*\.?\s*)?(?:[:=]\s*)?"
+    out=[]
+    from decimal import Decimal
+    for m in re.finditer(prefix+r"(?:od\s*)?(\d+(?:\.\d+)?)\s*(?:-|–|do)\s*(\d+(?:\.\d+)?)",s):
+        lo,hi=map(Decimal,m.groups())
+        if lo<=hi: out.append((lo,hi))
+    for m in re.finditer(prefix+r"do\s*(\d+(?:\.\d+)?)",s):
+        out.append((Decimal(0),Decimal(m.group(1))))
+    return out
 
 
 def lexical_tokens(description):
