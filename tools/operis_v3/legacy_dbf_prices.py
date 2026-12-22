@@ -30,6 +30,9 @@ def diameter(s):
     for m in re.finditer(r"(?:\bdn|\bfi|\bsr\.?(?:\s+zewn(?:etrznej)?\.?)?|\bsrednic\w*(?:\s+nominaln\w*)?(?:\s+przelotu)?|[ø⌀])\s*(\d+(?:\.\d+)?)(?:\s*([/-])\s*(\d+(?:\.\d+)?))?",s):
         out.add(D(m[1]))
         if m[3] and D(m[3])>=10:out.add(D(m[3]))
+    if re.match(r"^rur",s):
+        for m in re.finditer(r"\b(\d{2,4}(?:\.\d+)?)\s*[x/]\s*\d+(?:\.\d+)?",s):
+            out.add(D(m[1]))
     return out
 
 @lru_cache(maxsize=200000)
@@ -147,6 +150,9 @@ def archive(path,folder,period):
                     region=row.get("REGION"),labor_type=row.get("TYP"),minimum=row.get("MIN"),maximum=row.get("MAX")))
     return result
 
+def numeric_values(s):
+    return {D(v.replace(",",".")) for v in re.findall(r"\d+(?:[.,]\d+)?",s)}
+
 def candidates(master,rows,region,limit=8,context=""):
     kind=master["ty"].split("\t")[0];code=master["id"].split("\t")[0];name=master["na"].split("\t")[0]
     unit=master["jm"].split("\t")[-1]
@@ -168,12 +174,16 @@ def candidates(master,rows,region,limit=8,context=""):
         same=norm(name)==norm(x["name"])
         # Even exact ETO matches require name/dimension evidence. A lexical
         # hit for a generic code or manufacturer product remains a proposal.
-        quality="EXACT_CODE_NAME_UNIT" if exact and same else "EXACT_CODE_REVIEW" if exact else "SPECIFICATION_REVIEW"
+        strong=bool(exact and not code.endswith("99") and spec["head_match"]
+            and not spec["dimension_unconfirmed"] and numeric_values(name)<=numeric_values(x["name"])
+            and len(shared)>=2 and len(shared)/max(1,len(q))>=0.60)
+        quality="EXACT_CODE_NAME_UNIT" if exact and same else "EXACT_CODE_COMPATIBLE" if strong else "EXACT_CODE_REVIEW" if exact else "SPECIFICATION_REVIEW"
         ranked.append((not exact,not same,-score,x["table"]=="CP",x["locator"],dict(x,score=round(score,6),quality=quality,
             **spec)))
     ordered=[x[-1] for x in sorted(ranked,key=lambda x:x[:-1])]
-    exact=[x for x in ordered if x["quality"]=="EXACT_CODE_NAME_UNIT"]
-    status="EXACT_REVIEW" if len(exact)==1 else "CANDIDATES_REVIEW" if ordered else "NO_MATCH"
+    exact=[x for x in ordered if x["quality"] in ("EXACT_CODE_NAME_UNIT","EXACT_CODE_COMPATIBLE")]
+    code_hits=[x for x in ordered if x["quality"].startswith("EXACT_CODE")]
+    status="EXACT_REVIEW" if len(exact)==1 and len(code_hits)==1 else "CANDIDATES_REVIEW" if ordered else "NO_MATCH"
     return dict(status=status,candidates=ordered[:limit])
 
 def report(ath,zip_path,folder,period,region,limit=8):
@@ -229,7 +239,7 @@ def resolve(ath,zip_path,folder,period,region,day,policy):
             if cand["table"]=="CP" and choice.get("offer_unit_vat_kz_verified") is not True:
                 raise ValueError("Supplier price convention must be confirmed")
         else:
-            exact=[x for x in row["candidates"] if x["quality"]=="EXACT_CODE_NAME_UNIT"] if row["status"]=="EXACT_REVIEW" else []
+            exact=[x for x in row["candidates"] if x["quality"] in ("EXACT_CODE_NAME_UNIT","EXACT_CODE_COMPATIBLE")] if row["status"]=="EXACT_REVIEW" else []
             if len(exact)==1:cand=exact[0]
         if cand is None and override is None:
             queue.append(dict(ref=ref,identity=row["identity"],status=row["status"],candidates=row["candidates"]))
