@@ -170,6 +170,31 @@ class ApplyTests(unittest.TestCase):
             decisions.write_text(json.dumps(d))
             with self.assertRaisesRegex(ValueError,'physical material'):apply(db,target,sha,p,decisions,root)
 
+    def test_bedding_volume_to_length_preserves_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target,_,p,decisions,root=fixture(Path(tmp))
+            source=root/'synthetic.ath'
+            raw=source.read_bytes().replace(b'na=install\n',b'na=podsypka\n').replace(b'ob=3\njm=szt.\t020',b'ob=3\njm=m3\t060')
+            source.write_bytes(raw)
+            target.write_bytes(target.read_bytes().replace(b'na=install\r\njm=szt.\t020',b'na=piasek\r\njm=m\t040'))
+            with closing(sqlite3.connect(db)) as con,con:
+                con.execute("UPDATE donor_source SET sha256=? WHERE pair_id='valid'",(digest(raw),))
+                con.execute("UPDATE positions SET description='podsypka',unit_raw=? WHERE pair_id='valid'",('m3\t060',))
+            sha=digest(db.read_bytes());p.write_text(json.dumps(packet(db,target,sha)))
+            d=json.loads(decisions.read_bytes());d.update(packet_sha256=digest(p.read_bytes()),target_sha256=digest(target.read_bytes()))
+            c=d['choices']['1'];c.update(mode='SCENARIO_ANALOGY',scope_complete=False,
+                unit_conversion={'from':'m3\t060','to':'m\t040','factor':'0.08',
+                  'kind':'BEDDING_VOLUME_PER_LENGTH','target_volume_m3':'0.16',
+                  'evidence':'scenario','geometry_evidence':'synthetic geometry'})
+            decisions.write_text(json.dumps(d))
+            result,r=apply(db,target,sha,p,decisions,root)
+            _,positions,_=inspect(result)
+            self.assertEqual(positions['1']['fields']['ob'],'2\t2\t\t1')
+            self.assertEqual(positions['1']['links'][0][1]['il'],'0,32')
+            self.assertEqual(r['trace'][0]['resources'][0]['original_unit_norm'],'2')
+            c['unit_conversion']['target_volume_m3']='0.17';decisions.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'does not reconcile'):apply(db,target,sha,p,decisions,root)
+
     def test_tampered_packet(self):
         with tempfile.TemporaryDirectory() as tmp:
             args=fixture(Path(tmp)); p=args[3]; d=json.loads(p.read_bytes());d['qualified_norms']=1;p.write_text(json.dumps(d))
