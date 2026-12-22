@@ -1,0 +1,172 @@
+"""End-to-end synthetic workspace contract, no real catalog rows or prices."""
+import json
+import sqlite3
+import tempfile
+import unittest
+import sys
+import zipfile
+from pathlib import Path
+from contextlib import closing
+from pypdf import PdfWriter
+from pypdf.generic import NameObject, DictionaryObject, DecodedStreamObject
+from estimate import agent_workspace as ws, agent_catalog_hybrid as h, agent_core as core
+
+sys.path.insert(0,str(ws.TOOLS))
+from test_native_full_pricing import HEADER,MASTERS,pos
+from test_legacy_dbf_prices import table
+from test_agent_price_workflow import profile,evidence
+sys.path.pop(0)
+
+
+class WorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p=self.p=Path(self.tmp.name)
+        self.job=p/"Job with spaces"
+        self.pdf=p/"boq.pdf";self.index=p/"bound.sqlite";self.permit=p/"permission.json"
+        w=PdfWriter();page=w.add_blank_page(width=400,height=400)
+        st=DecodedStreamObject();st.set_data(b"BT /F1 12 Tf 25 350 Td (1. Pipe PE DN 90 2 m) Tj 0 -18 Td (2. Pipe PE DN 90 2 m) Tj ET")
+        font=DictionaryObject({NameObject("/Type"):NameObject("/Font"),NameObject("/Subtype"):NameObject("/Type1"),NameObject("/BaseFont"):NameObject("/Helvetica")})
+        page[NameObject("/Resources")]=DictionaryObject({NameObject("/Font"):DictionaryObject({NameObject("/F1"):font})})
+        page[NameObject("/Contents")]=w._add_object(st);w.write(self.pdf)
+        permit=dict(catalog_sha256="a"*64,units_sha256="b"*64,license_basis="synthetic",permitted_use="test only",matching=True,export=True)
+        ws.write(self.permit,permit)
+        with closing(sqlite3.connect(self.index)) as db, db:
+            db.executescript("""CREATE TABLE meta(value TEXT);
+                CREATE TABLE entries(id,code,code_key,edition,description,raw_unit,unit_key,unit_code,status);
+                CREATE VIRTUAL TABLE search USING fts5(id UNINDEXED,description);
+                INSERT INTO entries VALUES ('a','KNR 9-99 9999-01','knr 9-99 9999-01','TEST','Pipe PE DN 90','m','m','040','CATALOG_REVIEW');
+                INSERT INTO search VALUES ('a','pipe pe dn 90');""")
+            db.execute("INSERT INTO meta VALUES (?)",(json.dumps(dict(schema=1,diagnostic=False,catalog_sha256="a"*64,units_sha256="b"*64,permission=permit)),))
+        self.archive=p/"prices.zip";self.profile=p/"profile.json";self.auth=p/"authorization.json"
+        ws.write(self.profile,profile())
+        f=[("SYM_ETO","C",7),("JM","C",3),("NAZWA","C",60),("SR","N",9)]
+        with zipfile.ZipFile(self.archive,"w") as a:
+            a.writestr("1kw2026/CM126.dbf",table(f,[dict(SYM_ETO="100",JM="020",NAZWA="TEST MATERIAL",SR="12.34")]))
+            a.writestr("1kw2026/CS126.dbf",table([("SYMBOL","C",5),("NAZWA","C",60),("SR","N",9)],[]))
+            a.writestr("1kw2026/ROB126.dbf",table(f+[("REGION","C",3),("TYP","C",1)],[]))
+            a.writestr("1kw2026/CP126.dbf",table([("SYM_GRUPA","C",5),("SYM_PROD","C",3),("SYM_SZCZ","C",4),("JM_KOD","C",3),("NAZWA","C",60),("PRODUC","C",30),("CENA","N",9)],[]))
+        ws.write(self.auth,dict(archive_sha256=core.digest(self.archive),convention="PLN_NET_RESOURCE_WITHOUT_KZ",
+            source_evidence=evidence(),labor_evidence=evidence()))
+        ws.init(self.job,self.pdf,self.index,self.permit,self.archive,self.profile,self.auth)
+        self.ledger=p/"ledger.json"
+        ws.write(self.ledger,dict(pdf_sha256=core.digest(self.pdf),author="synthetic agent",
+            pages=[dict(page=1,disposition="positions",expected_rows=2,reason="synthetic PDF",
+                rows=[dict(locator="line "+str(i),position=str(i),description="Pipe PE DN 90",unit="m",quantity="2")
+                      for i in (1,2)])]))
+
+    def get(self,stage,name):
+        return ws.artifact(ws.load(self.job),stage,name)
+
+    def prepare_export(self):
+        ws.prepare(self.job,self.ledger)
+        p=ws.read(self.get("catalog","packet.json"))
+        req=self.p/"requests.json"
+        ws.write(req,dict(packet_sha256=h.digest_json(p),queries={
+            "1:line 1":[dict(code="KNR 9-99 9999-01",reason="targeted synthetic")]}))
+        ws.refine(self.job,req)
+        p=ws.read(self.get("catalog","packet.json"))
+        ch=self.p/"choices.json"
+        ws.write(ch,dict(author="synthetic agent",packet_sha256=h.digest_json(p),
+            scope={h.source_key(r):dict(required=["install"],evidence="synthetic PDF") for r in p["review"]["items"]},
+            choices={h.key(r):dict(candidate_id="a",reason="fixture",covers=["install"],scope_evidence="fixture")
+                for r in p["review"]["items"]}))
+        ws.export(self.job,[ch])
+        self.assertEqual(ws.status(self.job)["catalog"]["source_rows"],2)
+
+    def test_end_to_end_and_partial(self):
+        self.prepare_export()
+        original=self.get("handoff","PROBA_INCOMPLETE_JOB.ath")
+        native=self.p/"native.ath"
+        native.write_bytes((HEADER+MASTERS+pos(1,31,"Pipe PE DN 90")+pos(2,51,"Pipe PE DN 90")).encode("cp1250"))
+        ws.attach_native(self.job,native)
+        ws.price_packet(self.job)
+        choice=self.p/"price-choices.json"
+        ws.write(choice,ws.read(self.get("price_packet","price-choices.template.json")))
+        ws.resolve_prices(self.job,choice)
+        scope=ws.read(self.get("native","scope.template.json"))
+        for r in scope["positions"].values():
+            r["required_materials"]=[dict(label="fixture",all_of=["TEST MATERIAL"])]
+            r["engineering_evidence"]=evidence()
+        scope_path=self.p/"scope.json";ws.write(scope_path,scope)
+        ws.deliver(self.job,scope_path)
+        result=ws.status(self.job)["delivery"]
+        self.assertEqual(result["state"],"FULL_PRICED_TRIAL_NATIVE_UI_REQUIRED")
+        self.assertEqual(result["priced_positions"],2)
+        self.assertIsNotNone(result["net"])
+        full=self.get("delivery","PROBA_PRICED_NATIVE_JOB.ath")
+        # Same shared material and percentage references, but second
+        # position explicitly unresolved: no job total and no lost full handoff.
+        scope["positions"]["2"]["engineering_evidence"]=None
+        s2=self.p/"scope2.json";ws.write(s2,scope)
+        ws.deliver(self.job,s2)
+        r=ws.status(self.job)["delivery"]
+        self.assertEqual(r["state"],"PARTIAL_PRICED_SUBSET_AND_FULL_HANDOFF")
+        self.assertEqual(r["priced_positions"],1)
+        self.assertIsNone(r["net"])
+        self.assertTrue(full.exists())
+        self.assertEqual(core.digest(original),core.digest(self.get("delivery","PROBA_INCOMPLETE_FULL_HANDOFF.ath")))
+        self.assertTrue(self.get("delivery","PROBA_PRICED_SUBSET_NOT_TOTAL.ath").exists())
+        ws.prepare(self.job,self.ledger)
+        self.assertEqual(ws.status(self.job)["active_stage"],"catalog")
+        self.assertTrue(full.exists())
+
+    def test_reference_seed_and_priced_subset(self):
+        # Paired first native restore has a smaller measured quantity;
+        # the same exact neutral norm may be reused at the target quantity.
+        probe=self.p/"probe.ath"; reference=self.p/"reference.ath"
+        s=pos(1,31,"Pipe PE DN 90")
+        s=s.replace("ob=2\t2\t\t1","ob=1\t1\t\t1").replace("il=2\r\n","il=1\r\n").replace("il=1\r\nij=0,5","il=0,5\r\nij=0,5")
+        probe.write_bytes((HEADER+s[:s.index("[RMS 5]")]).replace(
+            "pd5=TEST\tKATSRC_KATAL\tKNR 9-99 9999-01\t\r\n","").encode("cp1250"))
+        reference.write_bytes((HEADER+MASTERS+s).encode("cp1250"))
+        self.job=self.p/"Reference job"
+        ws.init(self.job,self.pdf,self.index,self.permit,self.archive,self.profile,self.auth,
+                native_probe=probe,native_reference=reference)
+        self.prepare_export()
+        ws.reference_packet(self.job)
+        packet=ws.read(self.get("reference_packet","reference-packet.json"))
+        self.assertEqual(packet["eligible_positions"],2)
+        choice=ws.read(self.get("reference_packet","reference-choices.template.json"))
+        choice["choices"]={"1":dict(donor_position="1",variant_confirmed=True,reason="synthetic exact reference",
+            material_evidence="same synthetic material and size")}
+        bad=self.p/"bad-reference-choice.json"
+        wrong=json.loads(json.dumps(choice));wrong["choices"]["1"]["donor_position"]="wrong"
+        ws.write(bad,wrong)
+        with self.assertRaises(Exception):ws.seed_rms(self.job,bad)
+        self.assertEqual(ws.status(self.job)["active_stage"],"reference_packet")
+        cp=self.p/"reference-choice.json";ws.write(cp,choice)
+        ws.seed_rms(self.job,cp)
+        self.assertEqual(ws.status(self.job)["native_origin"]["origin"],"REFERENCE_REUSED_NOT_NATIVE_SAVE")
+        seeded=self.get("native","PROBA_REFERENCE_RMS_JOB.ath").read_bytes()
+        self.assertEqual(seeded.count(b"[POZYCJA]"),2)
+        self.assertIn(b"il=2",seeded)
+        ws.price_packet(self.job)
+        price=self.p/"ref-price.json";ws.write(price,ws.read(self.get("price_packet","price-choices.template.json")))
+        ws.resolve_prices(self.job,price)
+        scope=ws.read(self.get("native","scope.template.json"))
+        scope["positions"]["1"]["engineering_evidence"]=evidence()
+        sp=self.p/"ref-scope.json";ws.write(sp,scope)
+        ws.deliver(self.job,sp)
+        r=ws.status(self.job)["delivery"]
+        self.assertEqual(r["priced_positions"],1)
+        self.assertEqual(r["total_positions"],2)
+        self.assertIsNone(r["net"])
+
+    def test_failed_revision_and_input_mutation(self):
+        ws.prepare(self.job,self.ledger)
+        before=ws.status(self.job)
+        wrong=self.p/"wrong.json";ws.write(wrong,dict(packet_sha256="stale",queries={}))
+        with self.assertRaises(ValueError):ws.refine(self.job,wrong)
+        self.assertEqual(ws.status(self.job),before)
+        self.assertFalse((self.job/".write-lock").exists())
+        self.get("catalog","review.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError,"changed"):ws.status(self.job)
+
+    def test_reject_git_worktree(self):
+        with self.assertRaisesRegex(ValueError,"outside Git"):ws.private(ws.REPO/"private-jobs")
+
+
+if __name__=="__main__":
+    unittest.main()

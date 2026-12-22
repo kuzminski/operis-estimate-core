@@ -6,6 +6,12 @@ on:
       - 'estimate/tests/test_agent_core.py'
       - 'estimate/agent_draft.py'
       - 'estimate/agent_catalog_rank.py'
+      - 'estimate/agent_catalog_hybrid.py'
+      - 'estimate/agent_workbench.py'
+      - 'estimate/agent_catalog_models.py'
+      - 'estimate/agent_catalog_eval.py'
+      - 'estimate/tests/test_agent_catalog_hybrid.py'
+      - 'estimate/tests/test_agent_catalog_models.py'
       - 'estimate/engineering_semantics.py'
       - 'estimate/tests/test_engineering_semantics.py'
       - 'estimate/agent_measurement.py'
@@ -28,7 +34,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m unittest -v estimate.tests.test_agent_core estimate.tests.test_agent_draft estimate.tests.test_agent_measurement estimate.tests.test_engineering_semantics
+      - run: python -m unittest -v estimate.tests.test_agent_core estimate.tests.test_agent_draft estimate.tests.test_agent_measurement estimate.tests.test_engineering_semantics estimate.tests.test_agent_catalog_hybrid
+
+  dense-sidecar-synthetic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install numpy
+      - run: python -m unittest -v estimate.tests.test_agent_catalog_models
 
   pdf-smoke:
     runs-on: ubuntu-latest

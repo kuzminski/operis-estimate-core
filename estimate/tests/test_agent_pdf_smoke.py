@@ -90,6 +90,37 @@ class PDFDraftSmoke(unittest.TestCase):
             self.assertEqual(auto["delivery_state"],"CATALOG_SELECTION_REQUIRED")
             self.assertEqual(len(auto["unresolved_queue"]),1)
             self.assertEqual(auto["counts"],rr["counts"])
+            # Hybrid agent packet -> scope compiler -> independent ATH exporter.
+            from estimate.agent_draft import prepare,write_json
+            from estimate.agent_catalog_hybrid import PACKET,Retriever,digest_json,compile_plan,key
+            hrev=prepare(index,pdf,ledger,permit,candidate_provider=Retriever())
+            hpacket=dict(schema=PACKET,review=hrev)
+            ha,hb=hrev["items"]
+            hchoices=dict(author="synthetic agent",packet_sha256=digest_json(hpacket),
+                scope={key(ha):dict(required=["pipe"],evidence="synthetic PDF"),
+                       key(hb):dict(required=["valve"],evidence="synthetic PDF")},
+                choices={key(ha):dict(candidate_id="a",reason="exact synthetic basis",
+                    covers=["pipe"],scope_evidence="synthetic text"),
+                    key(hb):dict(reason="unqualified native variant",missing_facts=["variant"])})
+            hplan=p/"hybrid-plan.json"
+            from estimate.agent_workbench import refine,assemble,compact
+            new=refine(hpacket,dict(packet_sha256=digest_json(hpacket),queries={
+                key(ha):[dict(code="KNR 9-99 9999-01",reason="targeted fixture")]}),index,permit)
+            self.assertEqual(new["review"]["items"][0]["agent_refinements"][0]["accepted_ids"],["a"])
+            self.assertEqual(new["review"]["items"][0]["quantity"],ha["quantity"])
+            self.assertEqual(compact(new)["packet_sha256"],digest_json(new))
+            with self.assertRaises(ValueError):
+                assemble(new,[hchoices])
+            hchoices["packet_sha256"]=digest_json(new)
+            hp=assemble(new,[hchoices])
+            write_json(hplan,hp)
+            hr=batch(index,pdf,ledger,permit,hplan,p/"PROBA_INCOMPLETE_hybrid.ath",p/"hybrid.json")
+            self.assertEqual(hr["agent_scope_coverage"],.5)
+            self.assertEqual(hr["counts"],rr["counts"])
+            hp["index_sha256"]="wrong"
+            hplan.write_text(json.dumps(hp))
+            with self.assertRaises(ValueError):
+                batch(index,pdf,ledger,permit,hplan,p/"PROBA_INCOMPLETE_bad_hybrid.ath",p/"bad-hybrid.json")
             bad=json.loads(plan.read_text());bad["choices"].pop(next(iter(bad["choices"])))
             plan.write_text(json.dumps(bad))
             with self.assertRaises(ValueError):

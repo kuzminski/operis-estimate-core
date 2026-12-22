@@ -18,7 +18,10 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
         raise ValueError("Use PROBA_INCOMPLETE_*.ath until native acceptance")
     if len({output.resolve(),report.resolve()})!=2 or output.exists() or report.exists():
         raise FileExistsError("Output and report must be distinct new paths")
-    review=draft.prepare(index,pdf,ledger,permit,probe,restored)
+    # Explicit plans need fresh source/units and selected-ID validation,
+    # not a second exhaustive retrieval. Auto mode still needs candidates.
+    review=draft.prepare(index,pdf,ledger,permit,probe,restored,
+                         candidate_provider=None if auto else lambda db,row,evidence: [])
     if auto:
         if plan is not None:raise ValueError("Automatic plan must not override explicit plan")
         proposed=rank.propose_decisions(review,allow_native_probe=allow_native_probe)
@@ -39,6 +42,10 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
     by_key={str(r["page"])+":"+r["locator"]:r for r in review["items"]}
     if len(by_key)!=len(review["items"]) or set(p["choices"])!=set(by_key):
         raise ValueError("Plan must cover each resulting source locator exactly once")
+    agent_scope=None
+    if p.get("schema")=="operis.hybrid-plan.v1":
+        from estimate.agent_catalog_hybrid import validate_plan
+        agent_scope=validate_plan(review,p)
     decisions=dict(author=core.field(p["author"]),review_sha256=hashlib.sha256(core.canonical(review)).hexdigest(),
                    choices={r["id"]:p["choices"][k] for k,r in by_key.items()})
     evidence,proof=draft.native_evidence(probe,restored)
@@ -46,6 +53,17 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
         raise ValueError("Native reference changed")
     with closing(core.ro(index)) as db:
         draft.open_meta(db,permit,export=True)
+        if agent_scope is not None:
+            from estimate.agent_catalog_hybrid import CONFLICTS
+            for k,row in by_key.items():
+                choice=p["choices"][k]
+                if choice["action"]=="defer":continue
+                raw=db.execute("SELECT * FROM entries WHERE id=?",(choice["candidate_id"],)).fetchone()
+                if raw is None:
+                    raise ValueError("Unknown hybrid candidate: "+k)
+                assessed=draft.assess(db,raw,row,evidence)
+                if any(assessed.get(flag) for flag in CONFLICTS):
+                    raise ValueError("Independent hybrid conflict check failed: "+k)
         data,rr=draft.render_draft(db,review,decisions,title,evidence)
     for f,k in ((index,"index_sha256"),(pdf,"pdf_sha256"),(ledger,"transcription_sha256")):
         if core.digest(f)!=review[k]:
@@ -53,6 +71,10 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
     if not auto and plan_hash!=core.digest(plan):
         raise ValueError("Choice plan changed")
     rr["plan_sha256"]=plan_hash
+    if agent_scope is not None:
+        rr["agent_scope_graph"]=agent_scope
+        rr["agent_scope_coverage"]=sum(x["complete"] for x in agent_scope.values())/len(agent_scope)
+        rr["agent_scope_state"]="AGENT_PROPOSED_NOT_ENGINEERING_APPROVED"
     rr["coverage_by_source"]={}
     for r in rr["rows"]:
         key=str(r["page"])+":"+r.get("measurement",{}).get("source_locator",r["locator"])
@@ -68,6 +90,8 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
         description=x["description"],reason=x["reason"],candidate=x["candidate"]) for x in rr["rows"]
         if x["status"]=="UNRESOLVED_PLACEHOLDER"]
     rr["delivery_state"]="CATALOG_RESTORE_REQUIRED" if rr["catalog_coverage_gate"]=="PASS" else "CATALOG_SELECTION_REQUIRED"
+    if agent_scope is not None and not all(x["complete"] for x in agent_scope.values()):
+        rr["delivery_state"]="AGENT_SCOPE_REVIEW_REQUIRED" if rr["catalog_coverage_gate"]=="PASS" else "CATALOG_SELECTION_REQUIRED"
     with output.open("xb") as f:
         try: f.write(data)
         except Exception:

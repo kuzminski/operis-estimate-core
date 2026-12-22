@@ -30,7 +30,7 @@ def material_check(row,rules):
             issues.append(dict(reason="REQUIRED_MATERIAL_NOT_OBSERVED",label=label,required=yes,forbidden=no))
     return issues
 
-def resume(draft,draft_report,restored,library,region,day,scope):
+def resume(draft,draft_report,restored,library,region,day,scope,*,profile=None):
     original=json.loads(Path(draft_report).read_text(encoding="utf-8-sig"))
     if original["ath_sha256"]!=sha(draft):raise ValueError("Draft report does not bind supplied ATH")
     hr=audit(draft,restored)
@@ -43,7 +43,31 @@ def resume(draft,draft_report,restored,library,region,day,scope):
     specs=scope.get("positions",{})
     if set(specs)-set(expected):raise ValueError("Unknown scope review position")
     book,prices=match(restored,library,region,day)
+    if profile is not None:
+        from agent_price_workflow import validate_profile
+        p=validate_profile(profile)
+        if p["region"]!=region or p["valuation_date"]!=day:
+            raise ValueError("Resume profile region/date mismatch")
+        book["policy"]=p["policy"]
     tasks=[]
+    if "agent_scope_graph" in original:
+        graph=original["agent_scope_graph"]
+        source_keys={str(x["page"])+":"+x.get("measurement",{}).get("source_locator",x["locator"])
+                     for x in expected.values()}
+        if not isinstance(graph,dict) or set(graph)!=source_keys:
+            raise ValueError("Agent scope graph does not reconcile to source rows")
+        for source,g in graph.items():
+            required,covered=g.get("required"),g.get("covered")
+            if (not isinstance(required,list) or not required or not isinstance(covered,list)
+                or len(set(required))!=len(required) or len(set(covered))!=len(covered)
+                or not set(covered)<=set(required)
+                or set(g.get("gaps",[]))!=set(required)-set(covered)):
+                raise ValueError("Invalid source scope graph")
+            if g.get("complete") is not True or g.get("gaps") or g.get("unresolved"):
+                tasks.append(dict(task="REVIEW_SOURCE_SCOPE",source_key=source,
+                                  gaps=g.get("gaps",[]),unresolved=g.get("unresolved",[])))
+            elif set(required)!=set(covered):
+                raise ValueError("Incomplete source scope marked complete")
     for ident,row in actual.items():
         src=expected[ident];spec=specs.get(ident,{})
         locator=src.get("measurement",{}).get("source_locator",src["locator"])
@@ -81,9 +105,11 @@ def main():
     for k in ("draft","draft-report","restored","library","scope","book","report"):
         p.add_argument("--"+k,type=Path,required=True)
     p.add_argument("--region",required=True);p.add_argument("--date",required=True)
+    p.add_argument("--profile",type=Path)
     a=p.parse_args()
     book,result=resume(a.draft,a.draft_report,a.restored,json.loads(a.library.read_text(encoding="utf-8-sig")),
-        a.region,a.date,json.loads(a.scope.read_text(encoding="utf-8-sig")))
+        a.region,a.date,json.loads(a.scope.read_text(encoding="utf-8-sig")),
+        profile=json.loads(a.profile.read_text(encoding="utf-8-sig")) if a.profile else None)
     paths=[a.book,a.report]
     if len(set(x.resolve() for x in paths))!=2 or any(x.exists() for x in paths):raise FileExistsError("Distinct new paths")
     with a.book.open("x",encoding="utf-8") as f:json.dump(book,f,ensure_ascii=False,indent=2)

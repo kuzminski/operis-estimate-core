@@ -271,7 +271,10 @@ def assess(db,c,row,evidence):
     from estimate.engineering_semantics import compare
     x.update(compare(row["description"],x["description"]))
     # Keep catalog qualification and engineering warnings separate.
+    from estimate.engineering_semantics import typed_diameters
     a=diameters(row["description"]); b=diameters(x["description"])
+    for values in typed_diameters(row["description"]).values(): a.update(values)
+    for values in typed_diameters(x["description"]).values(): b.update(values)
     bounds=ranking.diameter_bounds(x["description"])
     # The first endpoint of a range is also returned by diameters(). A range
     # must therefore be evaluated before using discrete diameter evidence.
@@ -284,6 +287,9 @@ def assess(db,c,row,evidence):
         x["dimension_conflict"]=bool(a and b and not a.issubset(b))
         x["dimension_unconfirmed"]=bool(a and not b)
         x["dimension_range_match"]=False
+    from estimate.engineering_semantics import diameter_namespace_conflict
+    x["dimension_namespace_conflict"]=diameter_namespace_conflict(row["description"],x["description"])
+    x["dimension_conflict"]|=x["dimension_namespace_conflict"]
     groups=(
         ("pe","pehd","hdpe"),("pvc","pcv"),("stal","stalowy","stalowe","stalowych"),
         ("zeliwo","zeliwny","zeliwne","zeliwnych"),("pp","polipropylen"),
@@ -366,7 +372,7 @@ def lookup_rows(db,row,evidence,limit=30):
     return ranking.rank(db,row,evidence,assess,edition_key,limit)
 
 
-def prepare(index,pdf,ledger_path,permit,probe=None,restored=None):
+def prepare(index,pdf,ledger_path,permit,probe=None,restored=None,*,candidate_provider=None):
     info=pdf_info(pdf)
     lh=core.digest(ledger_path)
     ledger=read_json(ledger_path)
@@ -388,7 +394,7 @@ def prepare(index,pdf,ledger_path,permit,probe=None,restored=None):
             if key not in units_cache:
                 units_cache[key]=unit_for(db,row)
             row["unit_mapping"]=units_cache[key]
-            row["candidates"]=lookup_rows(db,row,evidence)
+            row["candidates"]=(candidate_provider or lookup_rows)(db,row,evidence)
     if ih!=core.digest(index) or info["pdf_sha256"]!=core.digest(pdf) or lh!=core.digest(ledger_path):
         raise ValueError("Input/index changed")
     return dict(schema=SCHEMA,pdf_sha256=info["pdf_sha256"],index_sha256=ih,

@@ -20,7 +20,7 @@ ROLES={
  "cable":r"\bkabl\w*|\bprzewod\w*|\byky\b",
  "chamber":r"\bstudzien\w*|\bstudni\w*",
  "pipe":r"\brur\w*|\brurociag\w*|\bkanal\w*\s+rurow\w*",
- "excavate":r"\bwykop\w*|\bodspaj\w*",
+ "excavate":r"\bwykop\w*|\bodspaj\w*|\bkopani\w*\s+row\w*",
  "backfill":r"\bzasyp\w*",
  "compact":r"\bzageszcz\w*",
  "bedding":r"\bpodsyp\w*|\bobsyp\w*",
@@ -55,7 +55,11 @@ def profile(text):
     s=core.norm(text)
     roles={k for k,p in ROLES.items() if re.search(p,s)}
     # Cable is a contextual object when installing a cable sleeve/socket.
-    if roles&{"coupler","socket"}:roles.discard("cable")
+    # A cable installed IN a trench is not an excavation operation.
+    if "cable" in roles and re.search(r"\b(?:ukladani|ulozeni|montaz)\w*\s+(?:\w+\s+){0,2}kabl\w*",s):
+        if not re.search(r"\b(?:wykopan|wykopywan|odspaj|kopani)\w*",s):
+            roles.discard("excavate")
+    if roles&{"coupler","socket","excavate","backfill","compact","bedding"}:roles.discard("cable")
     # Pipe is a contextual object when installing a fitting or earthworks.
     if roles&({"tee","reducer","elbow","coupler","flange_adapter","check_valve","gate_valve",
                "through_valve","excavate","backfill","compact","bedding","insulate","chamber"}):
@@ -68,6 +72,45 @@ def profile(text):
         roles.discard("backfill")
     tags={k for k,p in GENERIC.items() if re.search(p,s)}
     return roles,tags
+
+def typed_diameters(text):
+    """Recognize explicitly named nominal and outside diameter namespaces.
+
+    Generic fi/diameter is deliberately not assigned to either namespace.
+    Multi-value fittings retain every explicitly supplied endpoint.
+    """
+    s=core.norm(text).replace(",",".")
+    number=r"(\d+(?:\.\d+)?(?:\s*[/x×]\s*\d+(?:\.\d+)?)*)"
+    prefixes={
+        "DN":r"(?:\bdn(?=\s|[:=\d])|\bsrednic\w*\s+nominaln\w*)",
+        # Polish "od 80" means "from 80", not outside diameter.
+        "OD":r"(?:\bod(?=[:=\d])|\bsr\.?\s+zewn\w*|\bsrednic\w*\s+zewn\w*)",
+    }
+    out={}
+    for kind,prefix in prefixes.items():
+        values=set()
+        for m in re.finditer(prefix+r"\s*(?:[:=]\s*)?"+number,s):
+            values.update(re.findall(r"\d+(?:\.\d+)?",m[1]))
+        if values:out[kind]=values
+    # Spaced uppercase OD is an explicit engineering symbol; lower-case
+    # spaced od is ambiguous Polish prose and must not be interpreted.
+    for m in re.finditer(r"(?<!\w)OD(?=\s|[:=\d])\s*(?:[:=]\s*)?"+number,
+                         str(text or "").replace(",",".")):
+        out.setdefault("OD",set()).update(re.findall(r"\d+(?:\.\d+)?",m[1]))
+    return out
+
+
+def diameter_namespace_conflict(source,candidate):
+    a,b=typed_diameters(source),typed_diameters(candidate)
+    if not a or not b:return False
+    # A numerical match in different explicitly named namespaces is not evidence.
+    shared=set(a)&set(b)
+    if not shared:return True
+    # For exact single/multi-value dimensions, enforce a shared namespace.
+    # Ranges are left to the existing range validator rather than misread here.
+    if re.search(r"\d\s*(?:-|–|do)\s*\d",core.norm(candidate)):
+        return False
+    return any(not a[k]<=b[k] for k in shared)
 
 def compare(source,candidate):
     a,at=profile(source);b,bt=profile(candidate)
@@ -86,7 +129,7 @@ def compare(source,candidate):
                 b=={"pipe"} and "fitting" in bt):
             conflicts.append("WORK_ROLE")
     sa,ca=core.norm(source),core.norm(candidate)
-    if re.search(r"\b(?:montaz|ukladan|ulozen|wykonan)\w*",sa) and re.search(r"\b(?:wymian|demontaz|rozbiork|remont)\w*",ca):
+    if re.search(r"\b(?:montaz|ukladan|ulozen|wykonan)\w*",sa) and re.search(r"\b(?:wymian|demontaz|rozbiork|remont|przekladani)\w*",ca):
         conflicts.append("INSTALLATION_VS_REPLACEMENT")
     # Explicit material of the installed fitting, not the existing pipe.
     material=r"(?:trojnik\w*|redukcj\w*|kolan\w*|ksztaltk\w*|zasuw\w*)\s+(zeliw\w*|stal\w*|mosiadz\w*)"

@@ -28,7 +28,7 @@ def transform(source, operations):
     """Emit derived rows; source quantity is never overwritten.
     Supported roles: identity, piece_set, joints, trench_excavation, trench_bedding,
     trench_backfill, trench_compaction, trench_bedding_length, length,
-    catalog_scale. Explicit assumptions required for nonidentity rows.
+    catalog_scale, partition_<label>. Explicit assumptions required for nonidentity rows.
     """
     source_id=text(source["locator"])
     original=number(source["quantity"])
@@ -58,6 +58,10 @@ def transform(source, operations):
         expected=set()
         if role=="identity":
             q=original; u=source["unit"]; formula="source_quantity"
+        elif re.fullmatch(r"partition_[a-z0-9_]+",role):
+            expected={"part_quantity"}
+            q=number(inputs["part_quantity"]);u=source["unit"]
+            formula="explicit partition of source_quantity"
         elif role=="piece_set":
             # 1:1 only when the agent explicitly documents the assembly
             # corresponding to a single piece; never a spelling alias.
@@ -122,6 +126,12 @@ def transform(source, operations):
             measurement=dict(source_locator=source_id,source_description=source["description"],
                 source_unit=source["unit"],source_quantity=source["quantity"],source_basis=source.get("basis_code",""),role=role,
                 formula=formula,inputs=inputs,assumptions=assumptions)))
+    partitions=[r for r in out if r["measurement"]["role"].startswith("partition_")]
+    if partitions:
+        if source.get("basis_code") or len(partitions)!=len(out) or len(partitions)<2:
+            raise ValueError("Partition requires at least two exclusive parts and no printed basis")
+        if sum((Decimal(r["quantity"]) for r in partitions),Decimal(0))!=original:
+            raise ValueError("Partition quantities must sum exactly to source quantity")
     if "identity" in seen and len(seen)!=1:
         raise ValueError("Identity cannot overlap decomposed operations")
     if "trench_bedding" in seen and "trench_bedding_length" in seen:
