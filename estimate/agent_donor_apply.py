@@ -137,10 +137,9 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
             overrides=choice.get('material_total_overrides',{})
             exclusions=choice.get('material_exclusions',{})
             replacements=choice.get('material_replacements',{})
-            require(isinstance(replacements,dict),'Invalid material replacements')
+            require(isinstance(replacements,dict) and isinstance(overrides,dict) and isinstance(exclusions,dict),'Invalid material decisions')
             require(not replacements or mode=='SCENARIO_ANALOGY','Material replacement requires scenario mode')
             require(not set(replacements)&set(exclusions),'Cannot replace an excluded material')
-            require(isinstance(overrides,dict) and isinstance(exclusions,dict),'Invalid material decisions')
             require(not (set(overrides)&set(exclusions)),'Material cannot be excluded and overridden')
             require(not exclusions or mode=='SCENARIO_ANALOGY','Material exclusion requires scenario mode')
             for why in exclusions.values():clean(why)
@@ -156,7 +155,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                 require(joint_alias or geometry,'Unsupported unit conversion')
                 if geometry:
                     source=o['description'].casefold(); target_description=t['description'].casefold()
-                    require(('podsyp' in source or 'podłoż' in source) and ('piask' in target_description or 'podsyp' in target_description),'Geometry conversion is restricted to bedding')
+                    require(('podsyp' in source or 'podłoż' in source) and ('piask' in target_description or 'piasek' in target_description or 'podsyp' in target_description),'Geometry conversion is restricted to bedding')
                     volume=number(conversion['target_volume_m3']); length=number(pos['fields']['ob'].split('\t')[0])
                     require(volume==length*factor,'Geometry conversion does not reconcile to target quantity')
                     clean(conversion['geometry_evidence'])
@@ -215,7 +214,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                 link_id+=1; local[res['ref']]=str(link_id)
             percent_by_member={member:local[res['ref']] for res in resources if res['kind']=='percent' for member in res['base_refs']}
             lines=[]
-            for res in n['resources']:
+            for res in resources:
                 pct=res['kind']=='percent'; typ='M\t1' if pct else res['type']+'\t0'
                 # wf=4 names and codes lack the final empty field seen in wf=5.
                 name=res['name']; rid=res['resource_id']; unit=res['unit_raw']

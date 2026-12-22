@@ -139,6 +139,16 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(r['trace'][0]['resources'][0]['historical_fixed_total'],'6')
             self.assertEqual(r['trace'][0]['resources'][1]['base_refs'],['5'])
             self.assertEqual(r['trace'][0]['excluded_materials'][0]['resource']['ref'],'7')
+            masters,positions,_=inspect(data)
+            self.assertNotIn('other material\t0\t',[m['na'] for m in masters.values()])
+            self.assertEqual(positions['1']['links'][0][1]['np'],'1\t0\t'+positions['1']['links'][1][1]['id'])
+            c['material_exclusions']={'5':'Excluded','7':'Excluded'}
+            c['material_total_overrides']={}
+            decisions.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'empty percentage base'):apply(db,target,sha,p,decisions,root)
+            c['material_exclusions']=None
+            decisions.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'Invalid material decisions'):apply(db,target,sha,p,decisions,root)
 
     def test_cross_donor_material_replacement(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -194,6 +204,12 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(r['trace'][0]['resources'][0]['original_unit_norm'],'2')
             c['unit_conversion']['target_volume_m3']='0.17';decisions.write_text(json.dumps(d))
             with self.assertRaisesRegex(ValueError,'does not reconcile'):apply(db,target,sha,p,decisions,root)
+            c['unit_conversion']['target_volume_m3']='0.16'
+            target.write_bytes(target.read_bytes().replace(b'na=piasek',b'na=armatura'))
+            p.write_text(json.dumps(packet(db,target,sha)))
+            d.update(packet_sha256=digest(p.read_bytes()),target_sha256=digest(target.read_bytes()))
+            decisions.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'restricted to bedding'):apply(db,target,sha,p,decisions,root)
 
     def test_tampered_packet(self):
         with tempfile.TemporaryDirectory() as tmp:
