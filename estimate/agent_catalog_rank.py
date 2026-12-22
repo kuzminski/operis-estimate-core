@@ -8,9 +8,19 @@ import re
 from estimate import agent_core as core
 
 
+# Spelling only; never convert szt. to a joint, or 100 m3 to m3 here.
+UNIT_ALIASES = {
+    "mb":"m","m.b.":"m","m.b":"m","metr biezacy":"m",
+    "zlacz.":"zlacze","zlacz":"zlacze","zlacza":"zlacze",
+}
+
 def unit_key(value):
     k=core.unit(value)
-    return "m" if k in ("mb","m.b.","m.b","metr biezacy") else k
+    return UNIT_ALIASES.get(k,k)
+
+def unit_keys(value):
+    key=unit_key(value)
+    return sorted({key,*(k for k,v in UNIT_ALIASES.items() if v==key)})
 
 
 def cable_sections(description):
@@ -34,9 +44,11 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
     if not 1<=limit<=100:
         raise ValueError("limit must be 1..100")
     key=unit_key(row["unit"])
+    keys=unit_keys(row["unit"])
+    placeholders=",".join("?" for _ in keys)
     query=core.norm(row.get("basis_code"))
     if query:
-        candidates=db.execute("SELECT * FROM entries WHERE code_key=? AND unit_key=? ORDER BY id",(query,key)).fetchall()
+        candidates=db.execute("SELECT * FROM entries WHERE code_key=? AND unit_key IN ("+placeholders+") ORDER BY id",(query,*keys)).fetchall()
     else:
         words=sorted(core.words(row["description"]))
         if not words or not key:
@@ -46,8 +58,8 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
         queries=list(dict.fromkeys([" AND ".join(prefixes)," OR ".join(terms)," OR ".join(prefixes)]))
         found={}
         for fts in queries:
-            result=db.execute("""SELECT e.* FROM search JOIN entries e ON e.id=search.id
-                WHERE search MATCH ? AND e.unit_key=? ORDER BY bm25(search),e.id LIMIT 400""",(fts,key)).fetchall()
+            result=db.execute("SELECT e.* FROM search JOIN entries e ON e.id=search.id "
+                "WHERE search MATCH ? AND e.unit_key IN ("+placeholders+") ORDER BY bm25(search),e.id LIMIT 400",(fts,*keys)).fetchall()
             found.update((r["id"],r) for r in result)
         candidates=list(found.values())
     ranked=[]
