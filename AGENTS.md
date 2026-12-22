@@ -15,6 +15,10 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    target, not a certificate of correct matching. Every deferred source
    row must remain in the exception queue. Never call candidate text in a
    comment a catalog basis.
+   For the opt-in hybrid agent route, see docs/AGENT_HYBRID_CATALOG.md:
+   generate the packet, have the bot propose exact candidate IDs and atomic
+   scope, compile the plan, then use the existing independent batch exporter.
+   Ranking scores are not probabilities; an agent plan is not approval.
 3. Use a first immutable native ATH from Norma STANDARD's bulk RMS restore,
    or an appropriately qualified and permission-bound native reference.
    Verify catalog identity, units, quantities and actual RMS against the

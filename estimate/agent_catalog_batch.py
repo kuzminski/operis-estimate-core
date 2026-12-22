@@ -39,6 +39,10 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
     by_key={str(r["page"])+":"+r["locator"]:r for r in review["items"]}
     if len(by_key)!=len(review["items"]) or set(p["choices"])!=set(by_key):
         raise ValueError("Plan must cover each resulting source locator exactly once")
+    agent_scope=None
+    if p.get("schema")=="operis.hybrid-plan.v1":
+        from estimate.agent_catalog_hybrid import validate_plan
+        agent_scope=validate_plan(review,p)
     decisions=dict(author=core.field(p["author"]),review_sha256=hashlib.sha256(core.canonical(review)).hexdigest(),
                    choices={r["id"]:p["choices"][k] for k,r in by_key.items()})
     evidence,proof=draft.native_evidence(probe,restored)
@@ -53,6 +57,10 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
     if not auto and plan_hash!=core.digest(plan):
         raise ValueError("Choice plan changed")
     rr["plan_sha256"]=plan_hash
+    if agent_scope is not None:
+        rr["agent_scope_graph"]=agent_scope
+        rr["agent_scope_coverage"]=sum(x["complete"] for x in agent_scope.values())/len(agent_scope)
+        rr["agent_scope_state"]="AGENT_PROPOSED_NOT_ENGINEERING_APPROVED"
     rr["coverage_by_source"]={}
     for r in rr["rows"]:
         key=str(r["page"])+":"+r.get("measurement",{}).get("source_locator",r["locator"])

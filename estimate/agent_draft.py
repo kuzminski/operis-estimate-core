@@ -366,7 +366,7 @@ def lookup_rows(db,row,evidence,limit=30):
     return ranking.rank(db,row,evidence,assess,edition_key,limit)
 
 
-def prepare(index,pdf,ledger_path,permit,probe=None,restored=None):
+def prepare(index,pdf,ledger_path,permit,probe=None,restored=None,*,candidate_provider=None):
     info=pdf_info(pdf)
     lh=core.digest(ledger_path)
     ledger=read_json(ledger_path)
@@ -388,7 +388,7 @@ def prepare(index,pdf,ledger_path,permit,probe=None,restored=None):
             if key not in units_cache:
                 units_cache[key]=unit_for(db,row)
             row["unit_mapping"]=units_cache[key]
-            row["candidates"]=lookup_rows(db,row,evidence)
+            row["candidates"]=(candidate_provider or lookup_rows)(db,row,evidence)
     if ih!=core.digest(index) or info["pdf_sha256"]!=core.digest(pdf) or lh!=core.digest(ledger_path):
         raise ValueError("Input/index changed")
     return dict(schema=SCHEMA,pdf_sha256=info["pdf_sha256"],index_sha256=ih,

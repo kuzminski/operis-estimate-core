@@ -1,0 +1,116 @@
+# P0 — hybrid retrieval and agent-controlled catalog scope
+
+This is an opt-in implementation slice, not P0 closure. It follows the
+research direction: typed work intent, wide candidate retrieval, reranking,
+hard validators, explicit structured scope, selective abstention and an
+independent benchmark. Do not equate shortlist eligibility with correctness.
+
+## Private inputs and local models
+
+The index must be a permission-bound operational copy; the original diagnostic
+index and all licensed sources stay outside Git. Existing agent_core bind-index
+procedure and explicit documented license scope remain mandatory. The
+embedding cache, IDs, model outputs, packets, plans and gold sets are private.
+Never upload them to this public repo or to a hosted model without permission.
+
+No dense model is downloaded automatically. In a separate environment with
+numpy and sentence-transformers installed, supply an approved, already local
+multilingual E5 or BGE model (and optionally a BGE cross-encoder). Test actual
+model/version compatibility before production. Exact cosine scan is a
+deliberate initial baseline; it avoids introducing a vector service or a
+different approximate-neighbor error. For E5 use mode e5; BGE plain.
+
+    python -m estimate.agent_catalog_models --index BOUND.sqlite --permission permit.json --model LOCAL_E5 --mode e5 --output PRIVATE_DENSE --device cpu
+
+The sidecar is bound to the exact index, model fingerprint, IDs/order and
+vector file hash. Rebuild if any source changes. The model path is not a
+license grant. The baseline works without models.
+
+## Bot workflow
+
+1. Read the actual PDF and create an original transcription ledger, with
+   explicit operations and evidence per the existing measurement contract.
+   Preserve geometry uncertainty; do not fabricate dimensions. Generate:
+
+       python -m estimate.agent_catalog_hybrid packet --index BOUND.sqlite --pdf JOB.pdf --ledger ledger.json --permission permit.json --output packet.json
+
+   Optionally add --dense-sidecar PRIVATE_DENSE --embedding-model LOCAL_E5
+   --reranker-model LOCAL_BGE_RERANKER --device cpu. Optional native probe and
+   native restored reference have the same meanings as agent_catalog_batch.
+   BM25 routes and table-code sibling expansion are available without ML.
+   The flat catalog does not contain real chapter/assumption prose; code
+   siblings are explicitly not a substitute for full hierarchical context.
+   Model scores are ranking scores, never confidence probabilities.
+
+2. Read packet.json and choose a candidate ID (not a fabricated KNR code),
+   or defer. Compare function, material, DN/OD, connection, exact variant,
+   unit, quantity, and explicit source evidence; do not automatically accept
+   top-1. Read relevant project context. For each original source locator
+   declare atomic non-overlapping required work scope and evidence. For each
+   operation record which atoms its selected catalog base covers and why.
+   Example (identities entirely synthetic):
+
+       {
+         "packet_sha256":"<canonical SHA printed by packet command>",
+         "author":"agent",
+         "scope":{"1:r1":{"required":["install","join"],"evidence":"Source specifies both activities"}},
+         "choices":{
+           "1:r1/operationA":{"candidate_id":"<exact ID from packet>","reason":"Compatible variant","covers":["install"],"scope_evidence":"Catalog description and source scope"},
+           "1:r1/operationB":{"reason":"Joint technology unspecified","missing_facts":["joining technology"]}
+         }
+       }
+
+   Every operation must have exactly one decision. Missing parameters defer
+   that operation. Scope overlap or undeclared scope fails compilation. The
+   graph checks the consistency of agent-declared scope, not the truth of
+   engineering assumptions; all selections are draft proposals.
+
+       python -m estimate.agent_catalog_hybrid plan --packet packet.json --decisions choices.json --output plan.json
+
+   Only explicitly acknowledged experimental cases can use --allow-native-probe.
+   No dimensions or native variant answers are manufactured.
+
+3. Existing independent exporter validates the choices against the actual
+   bound index, source, ledger and native evidence. It also checks the scope
+   graph and its input bindings for the new plan schema.
+
+       python -m estimate.agent_catalog_batch --index BOUND.sqlite --pdf JOB.pdf --ledger ledger.json --permission permit.json --plan plan.json --output PROBA_INCOMPLETE_JOB.ath --report selection.json
+
+   Supply the same native reference arguments used for packet if applicable.
+   Catalog assignment and scope coverage remain distinct from engineering
+   approval. Native restore, RMS review and final price validation are
+   unchanged. Do not call a partial draft complete.
+
+4. In licensed Norma restore RMS, then use legacy_dbf_prices.py and
+   native_job_resume.py as documented in AGENT_AUTONOMY.md. User rate and
+   markup profile are explicit; material/equipment prices use the actual
+   source period, region, exact identity and net-without-Kz convention. A
+   historical valuation is not a current supplier quotation. The bot may
+   propose candidate locators but must never assert absent approvals or
+   supplier evidence. Missing prices remain in the exception queue.
+
+## Benchmark
+
+The previous diagnostic BOQ benchmark contains proposals, not gold labels.
+Freeze it as a diagnostic case; do not tune against it as locked test.
+Collect independently reviewed gold cases split by project. Each gold case:
+case_id, project_id, source_id, family, split (train/validation/locked_test),
+reviewer, evidence, verified=true, decomposition (acceptable/incorrect),
+acceptable_ids (list of exact IDs, same bound index/version), no_unique_basis
+(true when no acceptable unique basis). Record modified historical RMS norms
+separately. Observations must contain the same split case IDs with
+retrieval_ids, ranked_ids, selected_id (null on abstention), optionally
+top_score from the same ranking method. Use packet retrieval.union_ids and
+candidate IDs for the trace. All labels and observations stay private.
+
+    python -m estimate.agent_catalog_eval --gold gold.json --observations results.json --split locked_test --output metrics.json
+
+Report retrieval, ranking, decomposition, decision error, source coverage,
+accepted precision, false accepts and risk/coverage of ranking scores
+(separately from calibrated confidence). Initial minimum sample for empirical
+gate: 200 cases and three projects; these are project policy, not statistical
+proof. A passing benchmark is not native RMS or Norma round-trip acceptance.
+No training or per-family calibration is claimed by this implementation.
+
+Remaining P0: authorized real run, true hierarchy context, verified history,
+family calibration, independent locked test, native RMS and price round-trip.
