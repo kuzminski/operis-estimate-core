@@ -303,3 +303,26 @@ Workflow invariant: preserve the first intact restored native export as
 read-only evidence. The index's permission-binding gate remains unchanged.
 Real BOQ geometry, cable cross-section, valve variants and material rates
 are not silently assumed. Source code/synthetic tests only in Git.
+
+
+## Owner multi-position priced ATH UI acceptance — 2026-12-22
+
+Owner opened the fresh OPERIS multi-position trial with catalog identities,
+priced absolute RMS, linked percentage materials and requested RS markups.
+Screenshots confirm all ten positions loaded, visible KNR identities and
+nonzero percentage material calculation (one visible PVC example agrees
+exactly with its linked material cost times the percentage). Direct costs,
+Kp on R+S and Z on R+S+Kp agree with OPERIS to minor rounding differences.
+Kz, however, displays **0%** rather than the requested 10%; the combined
+markup encoding does not pass full native acceptance. Removing the expected
+Kz from the OPERIS scenario total leaves a one-grosz difference from the
+native UI total. Do not mask the missing Kz as rounding or claim complete
+pricing acceptance. No native save/read-back for this priced multi-position
+trial yet, and technical scenario rates are not market evidence.
+
+Next minimal calibration: in the currently opened OPERIS trial, change only
+Kz to 10%, leaving Kp/Z and all rates unchanged. Inspect the nonzero Kz
+summary and save a separate ATH directly from that session; compare actual
+native definition fields, placement, bases and monetary results. Retain the
+native file privately. Native KSTX working-file editability and independent
+engineering scope/price approval remain separate gates.
