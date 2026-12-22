@@ -100,12 +100,15 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
     return sorted(ranked,key=order)[:limit]
 
 
-def propose_decisions(review, author="OPERIS catalog-first agent"):
+def propose_decisions(review, author="OPERIS catalog-first agent", *, allow_native_probe=False):
     """Automatic proposals only; ambiguous or complex rows remain visible.
     Agent may revise choices and select other exact catalog IDs with reasons.
     Final exporter independently rebuilds review and validates decisions.
     """
     choices={}
+    def eligible(c):
+        return c.get("draft_eligible") or c.get("inferred_basis_review_eligible") or (
+            allow_native_probe and c.get("experimental_probe_eligible"))
     for row in review["items"]:
         candidates=row.get("candidates",[])
         valid=[x for x in candidates if not any(x.get(k) for k in
@@ -117,25 +120,31 @@ def propose_decisions(review, author="OPERIS catalog-first agent"):
                 (not row.get("basis_edition") or core.norm(x["edition"])==core.norm(row["basis_edition"]))]
             if len(exact)==1:
                 c=exact[0]
-                if c.get("draft_eligible") or c.get("source_basis_eligible"):
-                    selected=c;action="select" if c.get("draft_eligible") else "source_basis"
+                if c.get("draft_eligible") or c.get("source_basis_eligible") or (allow_native_probe and c.get("experimental_probe_eligible")):
+                    selected=c;action="select" if c.get("draft_eligible") else "source_basis" if c.get("source_basis_eligible") else "native_probe"
                     reason="Unique source-declared catalog basis; native RMS restoration required"
         else:
             exact=[x for x in valid if x.get("exact_description")]
-            if len(exact)==1 and (exact[0].get("draft_eligible") or exact[0].get("inferred_basis_review_eligible")):
+            if len(exact)==1 and eligible(exact[0]):
                 selected=exact[0];reason="Unique exact description and compatible native unit; draft pending Norma"
             elif not exact and valid:
                 ordered=sorted(valid,key=lambda x:(-x.get("rank_score",0),x["id"]))
                 c=ordered[0]; runner=ordered[1].get("rank_score",0) if len(ordered)>1 else 0
-                if (c.get("draft_eligible") or c.get("inferred_basis_review_eligible")) and c.get("rank_score",0)>=0.86 and c["rank_score"]-runner>=0.15:
+                if eligible(c) and c.get("rank_score",0)>=0.86 and c["rank_score"]-runner>=0.15:
                     selected=c;reason="Strong separated lexical match; engineering and native RMS review required"
         if selected:
             if not selected.get("draft_eligible") and selected.get("inferred_basis_review_eligible") and not row.get("basis_code"):
                 action="native_review"
                 reason+="; native variant unresolved, no norms asserted"
+            if action=="select" and not selected.get("draft_eligible") and allow_native_probe and selected.get("experimental_probe_eligible"):
+                action="native_probe"
+            if action=="native_probe":
+                reason+="; interpolation-dependent experimental probe, no norms asserted"
             choices[row["id"]]=dict(action=action,candidate_id=selected["id"],reason=reason)
             if action=="native_review":
                 choices[row["id"]]["confirm_native_review"]=True
+            if action=="native_probe":
+                choices[row["id"]]["confirm_native_probe"]=True
         else:
             choice=dict(action="defer",reason="No unique safe automatic selection; inspect candidates/native variant")
             if candidates:
