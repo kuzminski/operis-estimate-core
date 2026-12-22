@@ -112,11 +112,18 @@ def assemble(packet, shards, allow_native_probe=False):
     """Combine independent source-group decisions, rejecting omissions/overlap."""
     binding=hybrid.digest_json(packet)
     choices={}; scope={}
+    grouped=defaultdict(set)
+    for row in packet["review"]["items"]:
+        grouped[hybrid.source_key(row)].add(hybrid.key(row))
     for s in shards:
         if s.get("packet_sha256")!=binding:
             raise ValueError("Stale decision shard")
         if set(s["choices"])&set(choices) or set(s["scope"])&set(scope):
             raise ValueError("Overlapping decision shards")
+        if not s["scope"] or set(s["scope"])-set(grouped):
+            raise ValueError("Unknown or empty decision shard scope")
+        if set(s["choices"])!=set().union(*(grouped[k] for k in s["scope"])):
+            raise ValueError("Decision shard must contain complete source groups")
         choices.update(s["choices"]); scope.update(s["scope"])
     return hybrid.compile_plan(packet,dict(packet_sha256=binding,author="OPERIS agent workbench",
         choices=choices,scope=scope),allow_native_probe)

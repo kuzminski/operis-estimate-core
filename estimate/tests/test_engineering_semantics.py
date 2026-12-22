@@ -20,3 +20,8 @@ class EngineeringSemanticTests(unittest.TestCase):
         self.assertTrue(compare("Zagęszczenie zasypki","Zagęszczanie gruntu")["role_confirmed"])
         self.assertIn("WORK_FUNCTION",compare("Zagęszczanie gruntu","Wykop mechaniczny")["semantic_conflicts"])
         self.assertIn("elektroopor* AND polaczen*",queries("Montaż kolana elektrooporowego PE"))
+
+    def test_cable_trench_context(self):
+        self.assertFalse(compare("Wykop mechaniczny","Mechaniczne kopanie rowów dla kabli")["semantic_conflicts"])
+        self.assertTrue(compare("Ułożenie kabla YKY w wykopie","Układanie kabli w rowach kablowych")["role_confirmed"])
+        self.assertIn("INSTALLATION_VS_REPLACEMENT",compare("Ułożenie kabla YKY","Przekładanie kabla w rowie")["semantic_conflicts"])

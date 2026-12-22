@@ -40,6 +40,16 @@ class MeasurementTests(unittest.TestCase):
             inputs={"units_per_catalog_unit":"100"})
         self.assertEqual(Decimal(transform(self.source("m3","25"),[op])[0]["quantity"]),Decimal("0.25"))
         with self.assertRaises(ValueError): transform(self.source("m","25"),[op])
+    def test_exclusive_partitions(self):
+        def part(role,q):
+            return dict(role="partition_"+role,description=role,
+                        inputs={"part_quantity":q},assumptions=["scenario"])
+        parts=[part("a","10"),part("b","5")]
+        self.assertEqual([x["quantity"] for x in transform(self.source(),parts)],["10","5"])
+        with self.assertRaises(ValueError): transform(self.source(),[part("a","10"),part("b","6")])
+        with self.assertRaises(ValueError): transform(self.source(),[part("a","15")])
+        with self.assertRaises(ValueError): transform(dict(self.source(),basis_code="KNR 9-99 9999-01"),parts)
+        with self.assertRaises(ValueError): transform(self.source(),parts+[self.trench("trench_excavation")])
     def test_page_counts_and_no_silent_drops(self):
         rows=[dict(self.source(),operations=[self.trench("trench_excavation"),self.trench("trench_backfill")]),
               dict(self.source("szt.","2"),locator="row 2")]

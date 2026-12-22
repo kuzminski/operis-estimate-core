@@ -76,6 +76,22 @@ class HybridTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             compile_plan(p,choices(p))
 
+    def test_workbench_shard_and_variant(self):
+        from estimate.agent_workbench import assemble
+        p=packet();d=choices(p)
+        self.assertTrue(assemble(p,[d])["scope_graph"]["1:r"]["complete"])
+        with self.assertRaisesRegex(ValueError,"Overlapping"):
+            assemble(p,[d,d])
+        partial=choices(p);partial["choices"].pop("1:r/joint")
+        with self.assertRaisesRegex(ValueError,"complete source groups"):
+            assemble(p,[partial])
+        stale=choices(p);stale["packet_sha256"]="wrong"
+        with self.assertRaisesRegex(ValueError,"Stale"):
+            assemble(p,[stale])
+        p["review"]["items"][0]["candidates"][0]["needs_dimension_confirmation"]=True
+        d=choices(p);d["choices"]["1:r/pipe"]["dimension_evidence"]="scenario variant; verify"
+        with self.assertRaises(ValueError): assemble(p,[d])
+        self.assertTrue(assemble(p,[d],True)["choices"]["1:r/pipe"]["confirm_dimension"])
     def test_retrieval_uses_unit_filters_and_hard_conflicts(self):
         db=sqlite3.connect(":memory:")
         self.addCleanup(db.close)

@@ -18,7 +18,10 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
         raise ValueError("Use PROBA_INCOMPLETE_*.ath until native acceptance")
     if len({output.resolve(),report.resolve()})!=2 or output.exists() or report.exists():
         raise FileExistsError("Output and report must be distinct new paths")
-    review=draft.prepare(index,pdf,ledger,permit,probe,restored)
+    # Explicit plans need fresh source/units and selected-ID validation,
+    # not a second exhaustive retrieval. Auto mode still needs candidates.
+    review=draft.prepare(index,pdf,ledger,permit,probe,restored,
+                         candidate_provider=None if auto else lambda db,row,evidence: [])
     if auto:
         if plan is not None:raise ValueError("Automatic plan must not override explicit plan")
         proposed=rank.propose_decisions(review,allow_native_probe=allow_native_probe)
@@ -50,6 +53,17 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
         raise ValueError("Native reference changed")
     with closing(core.ro(index)) as db:
         draft.open_meta(db,permit,export=True)
+        if agent_scope is not None:
+            from estimate.agent_catalog_hybrid import CONFLICTS
+            for k,row in by_key.items():
+                choice=p["choices"][k]
+                if choice["action"]=="defer":continue
+                raw=db.execute("SELECT * FROM entries WHERE id=?",(choice["candidate_id"],)).fetchone()
+                if raw is None:
+                    raise ValueError("Unknown hybrid candidate: "+k)
+                assessed=draft.assess(db,raw,row,evidence)
+                if any(assessed.get(flag) for flag in CONFLICTS):
+                    raise ValueError("Independent hybrid conflict check failed: "+k)
         data,rr=draft.render_draft(db,review,decisions,title,evidence)
     for f,k in ((index,"index_sha256"),(pdf,"pdf_sha256"),(ledger,"transcription_sha256")):
         if core.digest(f)!=review[k]:

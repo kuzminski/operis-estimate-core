@@ -39,3 +39,15 @@ scenario assumptions are allowed but never presented as source facts.
 
 Private inputs, outputs, model weights, decisions and project data stay out of
 Git even for a private repo. Do not equate catalogue assignment with correctness.
+
+## Measured-length partitions
+
+An agent may divide a measured source into exclusive same-unit
+`partition_<label>` operations, each with a decimal-string
+`inputs.part_quantity` and explicit assumptions. At least two parts are
+required and their sum must equal the original source quantity exactly.
+Do not mix with other roles or replace a printed source basis. Unknown
+placement or technology is represented as a deferred part, not discarded.
+For an explicit compiled plan the exporter rebuilds source and unit
+bindings and independently reassesses the chosen IDs rather than repeating
+the entire retrieval, reducing redundant database work.

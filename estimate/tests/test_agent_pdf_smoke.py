@@ -103,7 +103,16 @@ class PDFDraftSmoke(unittest.TestCase):
                     covers=["pipe"],scope_evidence="synthetic text"),
                     key(hb):dict(reason="unqualified native variant",missing_facts=["variant"])})
             hplan=p/"hybrid-plan.json"
-            hp=compile_plan(hpacket,hchoices)
+            from estimate.agent_workbench import refine,assemble,compact
+            new=refine(hpacket,dict(packet_sha256=digest_json(hpacket),queries={
+                key(ha):[dict(code="KNR 9-99 9999-01",reason="targeted fixture")]}),index,permit)
+            self.assertEqual(new["review"]["items"][0]["agent_refinements"][0]["accepted_ids"],["a"])
+            self.assertEqual(new["review"]["items"][0]["quantity"],ha["quantity"])
+            self.assertEqual(compact(new)["packet_sha256"],digest_json(new))
+            with self.assertRaises(ValueError):
+                assemble(new,[hchoices])
+            hchoices["packet_sha256"]=digest_json(new)
+            hp=assemble(new,[hchoices])
             write_json(hplan,hp)
             hr=batch(index,pdf,ledger,permit,hplan,p/"PROBA_INCOMPLETE_hybrid.ath",p/"hybrid.json")
             self.assertEqual(hr["agent_scope_coverage"],.5)
