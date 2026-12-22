@@ -14,7 +14,7 @@ from agent_price_workflow import validate_profile
 from native_full_pricing import calculate, inventory
 from native_price_match import match
 from native_job_resume import material_check
-from operis_pricing import sha
+from operis_pricing import sha, dec
 
 
 def read(path):
@@ -45,6 +45,10 @@ def deliver(source, donor_report, selection, library, scope, profile, out):
     expected={str(r['ath_position']):r for r in selected['rows']}
     if len(expected)!=len(selected['rows']) or set(actual)!=set(expected) or donor.get('positions')!=len(actual):
         raise ValueError('Scenario source scope IDs do not reconcile')
+    for ident,row in actual.items():
+        ref=expected[ident]; unit=ref['native_unit']
+        if row['description']!=ref['description'] or dec(row['quantity'])!=dec(ref['quantity']) or row['unit']!=[unit['raw_unit'],unit['unit_code']]:
+            raise ValueError('Scenario position identity changed: '+ident)
     specs=scope.get('positions',{})
     if not isinstance(specs,dict) or set(specs)-set(actual):
         raise ValueError('Unknown scenario scope position')
