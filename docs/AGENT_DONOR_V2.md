@@ -50,3 +50,7 @@ SCENARIO_ANALOGY supports explicitly documented joint-unit alias złącz./000 to
 6. Import verified corrections and evaluate locked independent projects; keep diagnostic replays separate from generalization.
 
 No source data or results from real projects are stored in this branch.
+
+## Workspace integration
+
+The new workspace commands `technology-defaults`, `donor-packet` and `apply-donors` retain immutable revisions. See `docs/AGENT_TECHNOLOGY_DEFAULTS.md`. Native pricing remains a separate path; donor assumptions must not be presented as native catalogue restoration.
