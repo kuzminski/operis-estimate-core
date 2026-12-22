@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,7 +18,7 @@ def fixture(root):
     o['source_sha256']=digest(source.read_bytes())
     o['rms'][0].update(resource_name='material\t0',resource_id='1\t2')
     o['rms'][1].update(resource_name='auxiliary\t0',resource_id='2\t1')
-    with sqlite3.connect(db) as con:
+    with closing(sqlite3.connect(db)) as con, con:
         con.execute('UPDATE donor_source SET sha256=? WHERE pair_id=?',(o['source_sha256'],'valid'))
         con.execute('UPDATE positions SET publisher=?,description=? WHERE pair_id=?',('Edition','install','valid'))
         con.execute('DELETE FROM position_rms WHERE pair_id=?',('valid',))
@@ -43,6 +44,22 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(links[0][1]['np'],'1\t0\t'+links[1][1]['id'])
             self.assertEqual(links[1][1]['il'],'0')
             self.assertEqual(masters[links[0][0]]['ce'].split('\t')[0],'0')
+
+    def test_scenario_material_total_and_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args=fixture(Path(tmp)); p=args[4]; d=json.loads(p.read_bytes())
+            c=d['choices']['1']; c.update(mode='SCENARIO_ANALOGY',scope_complete=False,material_total_overrides={'5':dict(total='1',evidence='one fitting in synthetic BOQ')});p.write_text(json.dumps(d))
+            data,r=apply(*args); _,positions,_=inspect(data)
+            self.assertEqual(positions['1']['links'][0][1]['il'],'1,0')
+            self.assertEqual(r['trace'][0]['resources'][0]['original_unit_norm'],'2')
+            self.assertEqual(r['trace'][0]['resources'][0]['unit_norm'],'0.5')
+            self.assertEqual(r['new_scope_complete_declared'],0)
+
+    def test_percent_override_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args=fixture(Path(tmp)); p=args[4]; d=json.loads(p.read_bytes())
+            d['choices']['1'].update(mode='SCENARIO_ANALOGY',scope_complete=False,material_total_overrides={'6':dict(total='1',evidence='invalid')});p.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'absolute material'):apply(*args)
 
     def test_tampered_packet(self):
         with tempfile.TemporaryDirectory() as tmp:
