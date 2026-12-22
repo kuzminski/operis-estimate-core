@@ -151,8 +151,10 @@ def calculate(path,book,*,scenario=False):
         partial_net=total(sums+kt+pt+zt),net=None,complete=bool(rows) and all(r["status"]=="PRICED_TRIAL" for r in rows),
         engineering_warnings=sum(bool(r["engineering_warnings"]) for r in rows),rounding_policy="PER_LINK_HALF_UP",
         percent_monetary_calibration="REQUIRED",native_markup_calibration="REQUIRED",production_approved=False)
-    if scenario:report["valuation_mode"]="SCENARIO_NOT_NATIVE_CATALOG_RESTORE"
-    if report["complete"]:report["net"]=report["partial_net"]
+    if scenario:
+        report["valuation_mode"]="SCENARIO_NOT_NATIVE_CATALOG_RESTORE"
+        report["scenario_net"]=report["partial_net"] if report["complete"] else None
+    elif report["complete"]:report["net"]=report["partial_net"]
     return doc,masters,prices,report
 
 def summary(d,kz,kp,z,policy,with_markup,unit=False):
