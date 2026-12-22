@@ -240,6 +240,31 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(core.digest(self.get("delivery","PROBA_DONOR_UNPRICED_FULL.ath")),core.digest(self.get("donor","PROBA_DONOR_JOB.ath")))
         self.assertNotIn(b"KATSRC_KATAL",self.get("donor","PROBA_DONOR_JOB.ath").read_bytes())
         self.assertTrue(self.get("delivery","scenario-valuation.csv").exists())
+        probe=self.p/"PROBA_MIXED_WORKSPACE.ath"; probe_report=self.p/"probe.json"
+        book=self.get("delivery","scenario-book.json")
+        delivery=self.get("delivery","delivery.json")
+        self.assertEqual(ws.read(delivery)["scenario_book_sha256"],core.digest(book))
+        import subprocess
+        args=[sys.executable,str(ws.TOOLS/"scenario_ath_probe.py"),
+            "--source",str(self.get("delivery","PROBA_DONOR_UNPRICED_FULL.ath")),
+            "--book",str(book),"--delivery",str(delivery),"--output",str(probe),
+            "--report",str(probe_report)]
+        subprocess.run(args,check=True)
+        pr=ws.read(probe_report)
+        self.assertEqual(pr["priced_positions"],1)
+        self.assertEqual(pr["total_positions"],2)
+        self.assertEqual(pr["partial_net"],"114.30")
+        self.assertIsNone(pr["project_total"])
+        self.assertIn(b"BRAK WYCENY",probe.read_bytes())
+        self.assertNotIn(b"KATSRC_KATAL",probe.read_bytes())
+        # A modified price book must not be used by a delivered calibration.
+        tampered=self.p/"tampered-book.json"
+        tb=ws.read(book);tb["policy"]["kp"]="0";ws.write(tampered,tb)
+        args[args.index("--book")+1]=str(tampered)
+        args[args.index("--output")+1]=str(self.p/"PROBA_MIXED_TAMPERED.ath")
+        args[args.index("--report")+1]=str(self.p/"tampered-report.json")
+        self.assertNotEqual(subprocess.run(args,capture_output=True).returncode,0)
+        self.assertFalse((self.p/"PROBA_MIXED_TAMPERED.ath").exists())
         before=ws.status(self.job)
         scope["donor_report_sha256"]="0"*64
         bad=self.p/"stale-donor-scope.json";ws.write(bad,scope)
