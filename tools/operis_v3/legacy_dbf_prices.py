@@ -7,21 +7,98 @@ Only the explicitly selected folder/variant is read, never merged.
 """
 import argparse,hashlib,json,re,struct,unicodedata,zipfile
 from collections import defaultdict,Counter
+from functools import lru_cache
 from decimal import Decimal as D
 from pathlib import Path
 from operis_pricing import native_observations,dec,sha,evidence,dateval,txt
 
+@lru_cache(maxsize=200000)
 def norm(s):
     return " ".join("".join(c for c in unicodedata.normalize("NFKD",s.casefold().replace("ł","l"))
         if not unicodedata.combining(c)).split())
 
+@lru_cache(maxsize=200000)
 def tokens(s):
     return {x[:5] if len(x)>5 and x.isalpha() else x for x in re.findall(r"[a-z]+|\d+(?:[.,]\d+)?",norm(s))
             if x not in ("do","od","fi","sr","na","oraz","lub","wg","nr","kat","mm","cm")}
 
+@lru_cache(maxsize=200000)
 def diameter(s):
+    """Explicit diameter values and ends of slash/dash ranges, not arbitrary numbers."""
     s=norm(s).replace(",",".")
-    return set(re.findall(r"(?:\bdn|\bfi|\bsr\.?(?:\s+zewn(?:etrznej)?\.?)?|\bsrednic\w*|[ø⌀])\s*(\d+(?:\.\d+)?)",s))
+    out=set()
+    for m in re.finditer(r"(?:\bdn|\bfi|\bsr\.?(?:\s+zewn(?:etrznej)?\.?)?|\bsrednic\w*(?:\s+nominaln\w*)?(?:\s+przelotu)?|[ø⌀])\s*(\d+(?:\.\d+)?)(?:\s*([/-])\s*(\d+(?:\.\d+)?))?",s):
+        out.add(D(m[1]))
+        if m[3] and D(m[3])>=10:out.add(D(m[3]))
+    return out
+
+@lru_cache(maxsize=200000)
+def diameter_ranges(s):
+    s=norm(s).replace(",",".")
+    return [(D(a),D(b)) for a,b in re.findall(r"(?:\bfi|\bdn|\bsr\.?)\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)",s)]
+
+# Product class uses the head noun, not e.g. a valve's incidental gasket.
+HEADS=(
+    ("gate",r"zasuw\w*"),("valve",r"zawor\w*"),("gasket",r"uszczelk\w*"),
+    ("housing",r"obudow\w*"),("box",r"skrzynk\w*"),("bolt",r"srub\w*"),
+    ("foil",r"foli\w*"),("pipe",r"rur(?:a|y|e|om|ami|ach)?\b"),
+    ("coupler",r"muf\w*"),("sleeve",r"nasuw\w*"),("stub",r"prostki?\b|krocc\w*|krociec"),
+    ("fitting",r"ksztaltk\w*"),("elbow",r"kolan\w*"),("tee",r"trojnik\w*"),
+    ("reducer",r"redukcj\w*|zwezk\w*"),("adapter",r"tulej\w*"),("connector",r"lacznik\w*|zlacz\w*"),
+    ("compactor",r"zageszczark\w*"),("truck",r"samochod\w*"),("crane",r"zuraw\w*"),
+    ("straightener",r"prosciark\w*"),("welder",r"zgrzewark\w*"),
+    ("cable",r"kabl\w*|przewod\w*"),("socket",r"gniazd\w*"),("insulation",r"otulin\w*"),
+    ("chamber",r"studzien\w*|studni\w*"),
+)
+@lru_cache(maxsize=200000)
+def head(s):
+    s=norm(s)
+    for k,p in HEADS:
+        if re.match(r"^(?:"+p+")",s):return k
+    return None
+
+@lru_cache(maxsize=200000)
+def applications(s):
+    s=norm(s)
+    tags=set()
+    for k,pat in (("water",r"\bwodociag\w*|\bdo wody\b|\bwody pitnej\b"),
+                  ("gas",r"\bdo gazu\b|\bgazow\w*"),
+                  ("roof",r"\bdach\w*|\bodwadniania dachow\b"),
+                  ("cable",r"\bdo kabli\b|\boslon\w*"),
+                  ("drain",r"\bdrenarsk\w*"),
+                  ("sewer",r"\bkanaliz\w*")):
+        if re.search(pat,s):tags.add(k)
+    return tags
+
+@lru_cache(maxsize=200000)
+def threads(s):
+    return set(re.findall(r"\bm\s*-?\s*(\d+)\b",norm(s)))
+
+def specification(name,candidate,context=""):
+    a,b=head(name),head(candidate)
+    if a and a!=b and not (a=="fitting" and b in ("fitting","stub")):
+        return None
+    d=diameter(name);cd=diameter(candidate)
+    # Range membership or explicit matching diameter; no silent DN/OD conversion.
+    if d and cd and d.isdisjoint(cd) and not any(lo<=v<=hi for v in d for lo,hi in diameter_ranges(candidate)):
+        return None
+    th=threads(name);ct=threads(candidate)
+    if a=="bolt" and th and not th<=ct:return None
+    n=norm(name);c=norm(candidate)
+    if a=="straightener" and "rur" in n and "pret" in c and "rur" not in c:return None
+    if a=="valve":
+        for tag in ("zwrotn","przelotow","kulow","antyskaz"):
+            if tag in n and tag not in c:return None
+    if a=="pipe":
+        # Application is supplied by source position or explicit source description.
+        required=applications(name+" "+context);actual=applications(candidate)
+        if len(required&{"water","sewer","gas"})==1 and actual and not required&actual:return None
+        if not required and actual&{"roof","cable","gas","drain"}:return None
+        if ("pehd" in n or "polietylen" in n or re.search(r"\bpe\b",n)) and not re.search(r"polietylen|pe-hd|pehd|\bpe\b",c):return None
+        if re.search(r"\bp[vc][cv]\b",n) and not re.search(r"\bp[vc][cv](?:-u)?\b",c):return None
+    return dict(dimension_unconfirmed=bool(d and not cd),head_match=bool(a and a==b),
+                application_match=bool(applications(name+" "+context)&applications(candidate)))
+
 
 def dbf(data):
     if len(data)<33:raise ValueError("Truncated DBF")
@@ -70,28 +147,30 @@ def archive(path,folder,period):
                     region=row.get("REGION"),labor_type=row.get("TYP"),minimum=row.get("MIN"),maximum=row.get("MAX")))
     return result
 
-def candidates(master,rows,region,limit=8):
+def candidates(master,rows,region,limit=8,context=""):
     kind=master["ty"].split("\t")[0];code=master["id"].split("\t")[0];name=master["na"].split("\t")[0]
     unit=master["jm"].split("\t")[-1]
     if master["ty"]=="M\t1":return dict(status="PERCENT_DERIVED",candidates=[])
     if kind=="R":
         rs=[x for x in rows if x["type"]=="R" and x["unit_code"]==unit and x["region"]==region and x["labor_type"]=="N"]
         return dict(status="OWNER_RATE_OR_BRANCH_REQUIRED",candidates=rs)
-    q=tokens(name);dim=diameter(name); ranked=[]
+    q=tokens(name); ranked=[]
     for x in rows:
         if x["type"]!=kind or x["unit_code"]!=unit:continue
         exact=x["table"] in ("CM","CS") and x["code"]==code
-        c=tokens(x["name"]);d=diameter(x["name"])
-        if dim and d and dim.isdisjoint(d):continue
+        spec=specification(name,x["name"],context)
+        if spec is None:continue
+        c=tokens(x["name"])
         shared=q&c
         score=0.7*len(shared)/max(1,len(q))+0.3*len(shared)/max(1,len(q|c))
+        score+=0.12*spec["application_match"]+0.08*spec["head_match"]
         if not exact and score<0.24:continue
         same=norm(name)==norm(x["name"])
         # Even exact ETO matches require name/dimension evidence. A lexical
         # hit for a generic code or manufacturer product remains a proposal.
         quality="EXACT_CODE_NAME_UNIT" if exact and same else "EXACT_CODE_REVIEW" if exact else "SPECIFICATION_REVIEW"
         ranked.append((not exact,not same,-score,x["table"]=="CP",x["locator"],dict(x,score=round(score,6),quality=quality,
-            dimension_unconfirmed=bool(dim and not d))))
+            **spec)))
     ordered=[x[-1] for x in sorted(ranked,key=lambda x:x[:-1])]
     exact=[x for x in ordered if x["quality"]=="EXACT_CODE_NAME_UNIT"]
     status="EXACT_REVIEW" if len(exact)==1 else "CANDIDATES_REVIEW" if ordered else "NO_MATCH"
@@ -100,15 +179,15 @@ def candidates(master,rows,region,limit=8):
 def report(ath,zip_path,folder,period,region,limit=8):
     rows=archive(zip_path,folder,period)
     obs=native_observations(ath)
-    masters={}
+    masters={};contexts=defaultdict(list)
     for p in obs["positions"]:
         for l in p["links"]:
             if "resource" not in l:raise ValueError("Dangling RMS")
             if l["ref"] in masters and masters[l["ref"]]!=l["resource"]:raise ValueError("Conflicting RMS")
-            masters[l["ref"]]=l["resource"]
+            masters[l["ref"]]=l["resource"];contexts[l["ref"]].append(p["description"])
     results=[]
     for ref,m in masters.items():
-        results.append(dict(ref=ref,identity=m,**candidates(m,rows,region,limit)))
+        results.append(dict(ref=ref,identity=m,context=contexts[ref],**candidates(m,rows,region,limit,context=" ".join(contexts[ref]))))
     return dict(ath_sha256=obs["source_sha256"],archive_sha256=sha(zip_path),folder=folder,period_suffix=period,
         region=region,source_counts=dict(Counter(x["table"] for x in rows)),matches=results,
         counts=dict(Counter(x["status"] for x in results)),approved_prices=0,
