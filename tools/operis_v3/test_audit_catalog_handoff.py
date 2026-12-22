@@ -53,3 +53,14 @@ class HandoffTest(unittest.TestCase):
             a.write_bytes((HEADER+POS).encode("cp1250"))
             b.write_bytes((HEADER+MASTER+POS.replace("na=TEST","na=CHANGED")+NATIVE+LINK).encode("cp1250"))
             self.assertEqual(audit(a,b)["counts"],{"DESCRIPTION_CHANGED_REVIEW":1})
+
+
+    def test_native_save_loses_catalog_source_marker_not_displayed_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a=Path(tmp)/"draft.ath"; b=Path(tmp)/"native.ath"
+            a.write_bytes((HEADER+POS).encode("cp1250"))
+            b.write_bytes((HEADER+MASTER+POS.replace("9999-01\t\t1","9999-01\t\t0")+
+                           NATIVE.replace("KATSRC_KATAL","KATSRC_UNDEF")+LINK).encode("cp1250"))
+            result=audit(a,b)
+            self.assertEqual(result["counts"],{"CATALOG_SOURCE_STATUS_LOST":1})
+            self.assertFalse(result["all_catalog_rms_observed"])
