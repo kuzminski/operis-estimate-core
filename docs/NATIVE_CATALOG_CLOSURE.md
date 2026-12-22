@@ -326,3 +326,27 @@ summary and save a separate ATH directly from that session; compare actual
 native definition fields, placement, bases and monetary results. Retain the
 native file privately. Native KSTX working-file editability and independent
 engineering scope/price approval remain separate gates.
+
+
+## Owner nonzero Kz calibration — 2026-12-22
+
+Owner found the missing condition: assigning materials to Kz group 1 with
+the configured rate. Native saved ATH confirms a named grupa1 NEX
+declaration and kz5 records on all 15 material masters (including the
+percentage master), none on R/S. All ten positions retain KATSRC_KATAL.
+The priced native result including Kz differs from the OPERIS scenario
+by PLN 0.10, consistent with differing aggregation/rounding methods.
+This establishes the manual group workflow, not automatic group import.
+
+The fresh trial writer now emits the observed single-group pattern and
+native kz/kzj summary fields, with calculated monetary-equivalent percent
+il/ij and group quantity fields based on exact linked material quantities
+and rates. Original percentage norms and np/op links remain unchanged.
+This limited shape must be tested by opening a fresh OPERIS ATH; no
+automatic-import PASS yet. Multiple groups, excluded materials and other
+opaque kz5 patterns remain outside scope. No checksum or vendor identity
+fabricated. The previously observed source-marker loss on a repeated
+native ATH round-trip remains a separate issue. The initial corrected
+case file is a targeted private patch of the earlier trial using the
+owner's observed group records, not an independent invocation of the
+repo writer. No case files or commercial data committed.
