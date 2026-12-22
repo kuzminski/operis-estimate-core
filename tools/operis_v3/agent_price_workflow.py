@@ -82,7 +82,7 @@ def propose(packet, rules=None):
     """Produce evidence-ready suggestions, never an executable authorization.
 
     Agent rules describe a BOQ/historical technology variant. Only one
-    compatible CM/CS row after filters is proposed; ambiguity stays open.
+    compatible CM/CS row in the bounded packet after filters is proposed; ambiguity stays open.
     CP offers require the separate existing verification workflow.
     """
     if packet.get("schema")!="operis.price-packet.v1":
@@ -106,7 +106,7 @@ def propose(packet, rules=None):
             if rule is not None:
                 if not isinstance(rule,dict) or set(rule)-{"all_of","none_of","reason","technology_evidence"}:
                     raise ValueError("Invalid variant rule")
-                reason=txt(rule["reason"]); evidence_text=txt(rule["technology_evidence"])
+                txt(rule["reason"]); txt(rule["technology_evidence"])
                 terms=rule.get("all_of"); forbidden=rule.get("none_of",[])
                 if not isinstance(terms,list) or not terms or not isinstance(forbidden,list):
                     raise ValueError("Explicit variant terms required")
@@ -119,7 +119,7 @@ def propose(packet, rules=None):
             item["candidate_count"]=len(candidates)
             if len(candidates)==1:
                 c=candidates[0]
-                item.update(state="UNIQUE_CANDIDATE_REVIEW",proposal=dict(locator=c["locator"],name=c["name"],
+                item.update(state="UNIQUE_IN_PACKET_REVIEW",proposal=dict(locator=c["locator"],name=c["name"],
                     table=c["table"],price=c["price"],quality=c["quality"],requires_source_authorization=True,
                     requires_variant_review=True))
             elif not candidates:item["state"]="NO_COMPATIBLE_PROPOSAL"
