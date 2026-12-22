@@ -16,7 +16,7 @@ from pathlib import Path
 from estimate.agent_donor_v2 import ALLOWED, digest
 
 POLICY = 'operis.technology-defaults.v1'
-PARAMETERS = ('bedding_thickness_m', 'surround_thickness_m', 'cover_above_crown_m', 'trench_width_m')
+PARAMETERS = ('bedding_thickness_m', 'surround_thickness_m', 'cover_above_crown_m', 'trench_width_m', 'bedding_plan_width_m')
 MIN_DOCUMENTS = 2
 
 
@@ -110,16 +110,17 @@ def service(text):
 
 
 def diameter(text):
-    return set(re.findall(r'\b(dn|od)\s*[:=]?\s*(\d+)\b', folded(text)))
+    return set(('OD' if kind.startswith(('od','sr','srednic')) else kind.upper(), value)
+               for kind,value in re.findall(r'\b(dn|od|fi|sr\.\s*zewn\w*\.?|srednic\w*\s+zewn\w*)\s*[:=]?\s*(\d+)\b', folded(text)))
 
 
 def cohort(parameter, target, donor):
-    expected = {'bedding_thickness_m':'bedding','surround_thickness_m':'surround','cover_above_crown_m':'surround','trench_width_m':'excavate'}[parameter]
+    expected = {'bedding_thickness_m':'bedding','surround_thickness_m':'surround','cover_above_crown_m':'surround','trench_width_m':'excavate','bedding_plan_width_m':'bedding'}[parameter]
     if role(target)!=expected or role(donor)!=expected:
         return False
     if service(target) and service(donor) and service(target).isdisjoint(service(donor)):
         return False
-    if parameter == 'trench_width_m':
+    if parameter in ('trench_width_m','bedding_plan_width_m'):
         # Width is more sensitive to pipe geometry. Do not mix explicit sizes.
         td, dd = diameter(target), diameter(donor)
         if not td or td != dd:
@@ -127,7 +128,7 @@ def cohort(parameter, target, donor):
     return True
 
 
-def resolve_one(text, parameter, observations):
+def resolve_one(text, parameter, observations, proxies=()):
     explicit = extract(text).get(parameter, [])
     if explicit:
         return dict(status='BOQ_EXPLICIT' if len(explicit)==1 else 'BOQ_CONFLICT',
@@ -138,15 +139,22 @@ def resolve_one(text, parameter, observations):
     # A range, limit or ambiguous labelled dimension in the source is not an
     # absent parameter. Never overwrite it with a historical default.
     s=folded(text)
-    label=WIDTH if parameter=='trench_width_m' else THICK
+    label=WIDTH if parameter in ('trench_width_m','bedding_plan_width_m') else THICK
     if re.search(label,s) and re.search(r'\d',s):
         return dict(status='BOQ_DIMENSION_REVIEW', value=None, votes={}, evidence=[], assumption=False)
     by_document = defaultdict(list)
-    for row in observations:
-        if cohort(parameter,text,row['description']):
-            values = extract(row['description']).get(parameter,[])
-            if values:
-                by_document[row['source_sha256']].append((values,row))
+    if parameter=='bedding_plan_width_m':
+        for row in proxies:
+            if cohort(parameter,text,row['description']):
+                by_document[row['source_sha256']].append(([row['value']],row))
+    else:
+        for row in observations:
+            if row.get('unit_raw','').split('\t')[0] not in ('m2','m3'):
+                continue
+            if cohort(parameter,text,row['description']):
+                values = extract(row['description']).get(parameter,[])
+                if values:
+                    by_document[row['source_sha256']].append((values,row))
     votes = Counter()
     evidence = []
     for sha, rows in sorted(by_document.items()):
@@ -154,20 +162,21 @@ def resolve_one(text, parameter, observations):
         # One independent document hash = one vote. Mixed documents abstain.
         if len(values) != 1:
             evidence.append(dict(source_sha256=sha,values=sorted(values,key=Decimal),mixed=True,
-                positions=[dict(pair_id=r['pair_id'],position_id=r['position_id'],description=r['description']) for _,r in rows]))
+                positions=[dict(pair_id=r['pair_id'],position_id=r['position_id'],description=r['description'],geometry_evidence=r.get('geometry_evidence')) for _,r in rows]))
             continue
         value = next(iter(values))
         votes[value] += 1
         evidence.append(dict(source_sha256=sha, value=value,
             positions=[dict(pair_id=r['pair_id'],position_id=r['position_id'],
-                            description=r['description']) for _,r in rows]))
+                            description=r['description'],geometry_evidence=r.get('geometry_evidence')) for _,r in rows]))
     n = sum(votes.values())
     top = votes.most_common(1)
     # Mixed-document votes are abstentions, but still count against declaring
     # a majority of all eligible documents with relevant observations.
     use = n>=MIN_DOCUMENTS and bool(top) and top[0][1]*2>len(by_document)
-    return dict(status='HISTORICAL_MAJORITY_SCENARIO' if use else 'NO_MAJORITY',
-                value=top[0][0] if use else None, assumption=bool(use),
+    unique_mode=bool(top) and list(votes.values()).count(top[0][1])==1
+    return dict(status='HISTORICAL_MAJORITY_SCENARIO' if use else 'HISTORICAL_PLURALITY_REVIEW' if unique_mode and n>=MIN_DOCUMENTS else 'NO_MAJORITY',
+                value=top[0][0] if use else None, suggested_value=top[0][0] if unique_mode and n>=MIN_DOCUMENTS else None, assumption=bool(use),
                 votes=dict(votes), documents_with_evidence=len(by_document),
                 voting_documents=n, mixed_documents=len(by_document)-n,
                 evidence=evidence)
@@ -188,14 +197,18 @@ def observations(db, expected_sha):
         counts=Counter(r['sha256'] for r in src)
         eligible={r['pair_id']:r['sha256'] for r in src if r['status'] in ALLOWED and counts[r['sha256']]==1}
         return [dict(r,source_sha256=eligible[r['pair_id']]) for r in con.execute(
-            'SELECT pair_id,position_id,description FROM positions ORDER BY pair_id,position_id')
+            'SELECT pair_id,position_id,description,unit_raw,quantity,element_no,ordinal FROM positions ORDER BY pair_id,position_id')
             if r['pair_id'] in eligible and r['description']]
 
 
-def run(db, expected_sha, requests):
+def run(db, expected_sha, requests, source_dir=None):
     if not isinstance(requests,list) or not requests:
         raise ValueError('Nonempty technology request list required')
     source=observations(db,expected_sha)
+    proxies=[]
+    if source_dir is not None:
+        from estimate.agent_technology_geometry import width_proxies
+        proxies=width_proxies(source,source_dir)
     results=[]; seen=set()
     for req in requests:
         ident=req['source_locator']; text=req['source_text']; parameter=req['parameter']
@@ -205,11 +218,11 @@ def run(db, expected_sha, requests):
             raise ValueError('Unknown or duplicate technology request')
         seen.add((ident,parameter))
         results.append(dict(source_locator=ident,source_text=text,parameter=parameter,
-                            **resolve_one(text,parameter,source)))
+                            **resolve_one(text,parameter,source,proxies)))
     return dict(schema=POLICY,database_sha256=expected_sha.lower(),
                 policy=dict(minimum_documents=MIN_DOCUMENTS,strict_majority=True,
                             soil_source_only=True,automatic_geometry_change=False),
-                rows=results,production_approved=False)
+                width_proxy_observations=len(proxies),rows=results,production_approved=False)
 
 
 def main():
@@ -217,9 +230,10 @@ def main():
     for name in ('db','requests','output'):
         p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--sha256',required=True)
+    p.add_argument('--source-dir',type=Path)
     a=p.parse_args()
     raw=a.requests.read_bytes()
-    report=run(a.db,a.sha256,json.loads(raw.decode('utf-8-sig')))
+    report=run(a.db,a.sha256,json.loads(raw.decode('utf-8-sig')),a.source_dir)
     report['requests_sha256']=digest(raw)
     with a.output.open('x',encoding='utf-8') as f:
         json.dump(report,f,ensure_ascii=False,indent=2)
