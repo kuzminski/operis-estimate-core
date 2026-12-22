@@ -7,13 +7,14 @@ rates block the ATH, never become implicit zeroes. The report is not approval.
 """
 import argparse,json,re,hashlib
 from collections import defaultdict,Counter
-from decimal import Decimal as D, localcontext
+from decimal import Decimal as D, localcontext, ROUND_HALF_UP
 from pathlib import Path
 from operis_pricing import native_observations,dec,money,txt,evidence,sha,dateval
 from audit_catalog_handoff import basis
 from audit_percent_links import read_links
 
 def a(v): return format(D(v),"f").replace(".",",")
+def unit_money(v): return v.quantize(D(".000001"),rounding=ROUND_HALF_UP)
 def total(xs): return sum(xs,D(0))
 def identity(m): return {k:m[k] for k in ("ty","na","id","jm")}
 def is_percent(m): return m["ty"]=="M\t1" and m["jm"].split("\t")[0]=="%"
@@ -109,18 +110,27 @@ def calculate(path,book):
             item["base_members"]=[x["id"] for x in members]
         row["links"]=links
         row["engineering_review"]=reviews.get(rid)
+        row["engineering_warnings"]=[]
         if purpose=="EVIDENCED_PRICING_TRIAL":
             try:evidence(reviews.get(rid))
             except (ValueError,TypeError):issues.append("ENGINEERING_REVIEW_REQUIRED")
         # A specific functional conflict is detectable even when the BOQ text
         # was copied verbatim into a wrong catalogue column.
         if "zwrotn" in p["description"].casefold() and any("przelotow" in masters[l["ref"]]["na"].casefold() for l in links):
-            issues.append("VALVE_FUNCTION_CONFLICT")
+            # Keep the known wrong basis visible in a format-only experiment,
+            # never in evidenced pricing. Explicit acknowledgement required.
+            if purpose=="TECHNICAL_TRIAL_NOT_MARKET_PRICES" and isinstance(reviews.get(rid),dict) and reviews[rid].get("acknowledge_conflict_for_format_trial") is True:
+                row["engineering_warnings"].append("VALVE_FUNCTION_CONFLICT")
+            else:
+                issues.append("VALVE_FUNCTION_CONFLICT")
         if issues:row["status"]="BLOCKED";rows.append(row);continue
+        for l in links:
+            v=l["value"]; t=l["type"]
+            l["kz"]=money(v*kz) if t=="M" else D(0)
+            l["kp"]=money(v*kp) if t in "RS" else D(0)
+            l["z"]=money((v+l["kp"])*z) if t in "RS" else D(0)
         direct=[total(l["value"] for l in links if l["type"]==k) for k in "RMS"]
-        Kz=[D(0),money(direct[1]*kz),D(0)]
-        Kp=[money(direct[0]*kp),D(0),money(direct[2]*kp)]
-        Z=[money((direct[0]+Kp[0])*z),D(0),money((direct[2]+Kp[2])*z)]
+        Kz,Kp,Z=([total(l[field] for l in links if l["type"]==k) for k in "RMS"] for field in ("kz","kp","z"))
         net=[total(x) for x in zip(direct,Kz,Kp,Z)]
         row.update(status="PRICED_TRIAL",direct=direct,kz=Kz,kp=Kp,z=Z,net=net)
         sums=[x+y for x,y in zip(sums,direct)]
@@ -129,7 +139,8 @@ def calculate(path,book):
     report=dict(source_sha256=doc["source_sha256"],purpose=purpose,policy=policy,
         rows=rows,counts=dict(Counter(r["status"] for r in rows)),missing_price_refs=missing,
         price_evidence=price_evidence,direct=sums,kz=kt,kp=pt,z=zt,
-        partial_net=total(sums+kt+pt+zt),net=None,complete=all(r["status"]=="PRICED_TRIAL" for r in rows),
+        partial_net=total(sums+kt+pt+zt),net=None,complete=bool(rows) and all(r["status"]=="PRICED_TRIAL" for r in rows),
+        engineering_warnings=sum(bool(r["engineering_warnings"]) for r in rows),rounding_policy="PER_LINK_HALF_UP",
         percent_monetary_calibration="REQUIRED",native_markup_calibration="REQUIRED",production_approved=False)
     if report["complete"]:report["net"]=report["partial_net"]
     return doc,masters,prices,report
@@ -181,7 +192,7 @@ def render(path,book,title,*,with_markup=False):
                 "wa="+a(values[ref]),"il="+a(amount[ref]),""]
         for i,(orig,row) in enumerate(zip(doc["positions"],r["rows"]),1):
             q=dec(row["quantity"]); d,kz,kp,z=(row[k] for k in ("direct","kz","kp","z"))
-            un=[[x/q for x in v] for v in (d,kz,kp,z)]
+            un=[[unit_money(x/q) for x in v] for v in (d,kz,kp,z)]
             nets=[total(t) for t in zip(*un)] if with_markup else un[0]
             lines+=["[POZYCJA]","id="+orig["id"],"pd="+"\t".join(orig["pd"]),"pd5="+"\t".join(orig["pd5"]),
                 "na="+txt(orig["description"]),"nu="+str(i),"ob="+a(q)+"\t"+a(q)+"\t\t1","jm="+"\t".join(orig["unit"]),
@@ -195,7 +206,7 @@ def render(path,book,title,*,with_markup=False):
             for l in row["links"]:
                 lines+=["[RMS "+l["ref"]+"]","id="+l["id"],"nz="+l["nz"],"np="+l["np"]]
                 if l["op"]:lines+=["op="+l["op"]]
-                lines+=["wa="+a(l["value"]),"wb="+a(l["value"]),"il="+l["il"],"uw=","kj="+a(l["value"]/q),"ij="+l["ij"],""]
+                lines+=["wa="+a(l["value"]),"wb="+a(l["value"]+l["kz"]+l["kp"]+l["z"] if with_markup else l["value"]),"il="+l["il"],"uw=","kj="+a(unit_money(l["value"]/q)),"ij="+l["ij"],""]
         data=("\r\n".join(lines)+"\r\n").encode("cp1250")
         r.update(ath_sha256=hashlib.sha256(data).hexdigest(),markups_included=with_markup,native_acceptance="REQUIRED")
         return data,r
