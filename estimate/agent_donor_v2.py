@@ -1,0 +1,147 @@
+"""Read-only historical ATH donor retrieval. Candidates are not approved norms."""
+import argparse
+import hashlib
+import json
+import re
+import sqlite3
+from collections import Counter, defaultdict
+from pathlib import Path
+
+ALLOWED = {'PAIRED_CANDIDATE', 'ATH_ONLY_CANDIDATE'}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def norm(value):
+    return ' '.join((value or '').casefold().split())
+
+
+def tokens(value):
+    return set(re.findall(r'[^\W_]+', (value or '').casefold()))
+
+
+def read_target(data):
+    sections = re.split(r'(?m)^(-?)\[([^\]\r\n]+)\][ \t]*\r?$', data.decode('cp1250'))
+    rows = []
+    active = None
+    for disabled, name, body in zip(sections[1::3], sections[2::3], sections[3::3]):
+        if name == 'POZYCJA' or name.startswith('ELEMENT '):
+            active = None
+        if disabled:
+            continue
+        if name == 'POZYCJA':
+            fields = dict(line.split('=', 1) for line in body.splitlines() if '=' in line)
+            pd = fields.get('pd', '').split('\t')
+            if len(pd) != 7 or not fields.get('id') or not fields.get('jm'):
+                raise ValueError('Unsupported target position')
+            active = dict(position_id=fields['id'], description=fields.get('na', ''),
+                          publisher=pd[0], catalog_type=pd[1], catalog_no=pd[3],
+                          position_no=pd[4], unit_raw=fields['jm'], quantity_raw=fields.get('ob'),
+                          existing_rms=0)
+            rows.append(active)
+        elif active is not None and re.fullmatch(r'RMS \d+', name):
+            active['existing_rms'] += 1
+    if not rows or len({r['position_id'] for r in rows}) != len(rows):
+        raise ValueError('Empty or duplicate target positions')
+    return rows
+
+
+def key(row):
+    return tuple(norm(row[k]) for k in ('catalog_type', 'catalog_no', 'position_no'))
+
+
+def packet(db, target, expected_sha, limit=8):
+    if not 1 <= limit <= 50:
+        raise ValueError('limit must be 1..50')
+    raw = Path(db).read_bytes()
+    if digest(raw) != expected_sha.lower():
+        raise ValueError('Donor database SHA mismatch')
+    # A private in-memory snapshot avoids changing the source and TOCTOU reads.
+    with sqlite3.connect(':memory:') as con:
+        con.deserialize(raw)
+        con.execute('PRAGMA trusted_schema=OFF')
+        con.execute('PRAGMA query_only=ON')
+        con.row_factory = sqlite3.Row
+        if con.execute('PRAGMA quick_check').fetchall()[0][0] != 'ok':
+            raise ValueError('Invalid donor database')
+        sources = [dict(r) for r in con.execute('SELECT pair_id,sha256,status FROM donor_source')]
+        counts = Counter(s['sha256'] for s in sources)
+        eligible = {s['pair_id']: s['sha256'] for s in sources if s['status'] in ALLOWED and counts[s['sha256']] == 1}
+        cols = 'pair_id,position_id,publisher,catalog_type,catalog_no,position_no,description,unit_raw,basis_extra,basis_flag,quantity'
+        donors = [dict(r) for r in con.execute('SELECT '+cols+' FROM positions') if r['pair_id'] in eligible]
+        if len({(r['pair_id'],r['position_id']) for r in donors}) != len(donors):
+            raise ValueError('Duplicate donor position identity')
+        rms = defaultdict(list)
+        for r in con.execute('SELECT pair_id,position_id,rms_ref,type,resource_name,resource_id,resource_unit,norm_nz,np,amount_il FROM position_rms ORDER BY rowid'):
+            rms[r['pair_id'], r['position_id']].append(dict(r))
+        contexts = {(r['pair_id'],r['position_id']):r for r in con.execute('SELECT * FROM ath_position_context')}
+        usable = []
+        for d in donors:
+            ident = (d['pair_id'],d['position_id'])
+            if not all(key(d)) or not rms[ident] or ident not in contexts:
+                continue
+            ctx = contexts[ident]
+            # Keep topology and modifiers as evidence, not converted wf=5 fields.
+            links = json.loads(ctx['rms_fields_json'])
+            if Counter(str(x['rms_ref']) for x in links) != Counter(x['rms_ref'] for x in rms[ident]):
+                continue
+            d['source_sha256'] = eligible[d['pair_id']]
+            d['source_line'] = ctx['source_line']
+            d['rms'] = rms[ident]
+            d['modifiers'] = json.loads(ctx['position_modifiers_json'])
+            d['link_evidence'] = [dict(rms_ref=x['rms_ref'], line=x['line'],
+                fields=[f for f in x['fields'] if f[0] in ('id','nz','np','op','ij','il')]) for x in links]
+            d['review_flags'] = ['HISTORICAL_OBSERVATION_NOT_QUALIFIED', 'VERIFY_VARIANT_AND_MODIFIERS']
+            if d['modifiers'] or d['basis_extra']:
+                d['review_flags'].append('POSITION_MODIFIER_OR_EXTRA_BASIS')
+            if len({x['rms_ref'] for x in links}) != len(links):
+                d['review_flags'].append('REPEATED_RMS_REFERENCE')
+            usable.append(d)
+    data = Path(target).read_bytes()
+    rows = read_target(data)
+    for t in rows:
+        ranked = []
+        tt = tokens(t['description'])
+        for d in usable:
+            exact = all(key(t)) and key(t) == key(d)
+            edition = bool(norm(t['publisher'])) and norm(t['publisher']) == norm(d['publisher'])
+            unit = t['unit_raw'] == d['unit_raw']
+            dt = tokens(d['description'])
+            similarity = len(tt & dt) / max(1, len(tt | dt))
+            if not exact and similarity < .12:
+                continue
+            tier = 'EXACT_ID_EDITION_UNIT' if exact and edition and unit else 'EXACT_ID_REVIEW' if exact else 'DESCRIPTION_REVIEW'
+            score = (int(exact), int(edition and unit), int(unit), similarity)
+            ranked.append((score, d['pair_id'], d['position_id'], tier, d))
+        ranked.sort(key=lambda x: (tuple(-v for v in x[0]), x[1], x[2]))
+        t['exact_identity_count'] = sum(x[3] == 'EXACT_ID_EDITION_UNIT' for x in ranked)
+        t['exact_basis_count'] = sum(x[3] != 'DESCRIPTION_REVIEW' for x in ranked)
+        t['candidates'] = [dict(tier=x[3], observation=x[4]) for x in ranked[:limit]]
+    missing = [t for t in rows if not t['existing_rms']]
+    return dict(schema='operis.donor-candidates.v1', database_sha256=expected_sha.lower(),
+                target_sha256=digest(data), historical_sources=len(eligible), candidate_positions=len(usable),
+                summary=dict(positions=len(rows), missing_rms=len(missing),
+                    missing_with_exact_basis=sum(bool(t['exact_basis_count']) for t in missing),
+                    missing_with_exact_identity=sum(bool(t['exact_identity_count']) for t in missing),
+                    missing_with_any_candidate=sum(bool(t['candidates']) for t in missing)),
+                qualified_norms=0, rows=rows)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--db', type=Path, required=True)
+    p.add_argument('--target', type=Path, required=True)
+    p.add_argument('--sha256', required=True)
+    p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--limit', type=int, default=8)
+    a = p.parse_args()
+    result = packet(a.db, a.target, a.sha256, a.limit)
+    with a.output.open('x', encoding='utf-8') as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
+    print(json.dumps(result['summary']))
+
+
+if __name__ == '__main__':
+    main()
