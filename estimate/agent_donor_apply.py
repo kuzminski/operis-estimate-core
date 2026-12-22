@@ -135,7 +135,11 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
             c=candidates[0]; o=c['observation']; require(paths[o['source_sha256']],'Original donor not available')
             conversion=choice.get('unit_conversion')
             overrides=choice.get('material_total_overrides',{})
-            require(isinstance(overrides,dict),'Invalid material overrides')
+            exclusions=choice.get('material_exclusions',{})
+            require(isinstance(overrides,dict) and isinstance(exclusions,dict),'Invalid material decisions')
+            require(not (set(overrides)&set(exclusions)),'Material cannot be excluded and overridden')
+            require(not exclusions or mode=='SCENARIO_ANALOGY','Material exclusion requires scenario mode')
+            for why in exclusions.values():clean(why)
             if t['unit_raw']!=o['unit_raw']:
                 require(mode=='SCENARIO_ANALOGY' and isinstance(conversion,dict),'Unit mismatch requires explicit scenario conversion')
                 require(conversion.get('from')==o['unit_raw'] and conversion.get('to')==t['unit_raw'] and conversion.get('factor')=='1', 'Only explicit 1:1 unit aliases supported')
@@ -149,8 +153,20 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                 require(c['tier']=='EXACT_ID_EDITION_UNIT' and choice.get('scope_complete') is True,'Exact observation requires identity and complete declared scope')
             else:
                 require(isinstance(choice.get('scope_complete'), bool),'Explicit scenario scope required')
-            n=normalize(paths[o['source_sha256']][0],o); q=number(pos['fields']['ob'].split('\t')[0])
+            n=normalize(paths[o['source_sha256']][0],o,fixed_materials=mode=='SCENARIO_ANALOGY'); q=number(pos['fields']['ob'].split('\t')[0])
             resources=n['resources']
+            physical={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'}
+            require(set(exclusions)<=physical,'Exclusion is not an absolute material')
+            fixed={r['ref'] for r in resources if 'historical_fixed_total' in r}
+            require(fixed<=set(overrides)|set(exclusions),'Fixed historical materials require explicit new totals or exclusion')
+            removed=[dict(resource=r,reason=exclusions[r['ref']]) for r in resources if r['ref'] in exclusions]
+            resources=[r for r in resources if r['ref'] not in exclusions]
+            for res in resources:
+                if res['kind']=='percent':
+                    res['original_base_refs']=list(res['base_refs'])
+                    res['base_refs']=[ref for ref in res['base_refs'] if ref not in exclusions]
+                    require(bool(res['base_refs']),'Cannot leave an empty percentage base')
+            require(bool(resources),'Cannot remove all resources')
             require(set(overrides)<={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'},'Override is not an absolute material')
             if conversion is not None:
                 require(set(overrides)=={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'} and bool(overrides), 'Joint alias requires explicit totals for all physical materials')
@@ -160,11 +176,11 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                     clean(override['evidence']); require(total>0,'Nonpositive material override')
                     new_norm=total/q
                     require(new_norm*q==total and new_norm.as_tuple().exponent>=-12,'Material total is not representable at supported precision')
-                    res.update(original_unit_norm=res['unit_norm'],unit_norm=str(new_norm),material_override=override)
+                    res.update(original_unit_norm=res.get('unit_norm'),unit_norm=str(new_norm),material_override=override)
             local={}
             for res in resources:
                 link_id+=1; local[res['ref']]=str(link_id)
-            percent_by_member={member:local[res['ref']] for res in n['resources'] if res['kind']=='percent' for member in res['base_refs']}
+            percent_by_member={member:local[res['ref']] for res in resources if res['kind']=='percent' for member in res['base_refs']}
             lines=[]
             for res in n['resources']:
                 pct=res['kind']=='percent'; typ='M\t1' if pct else res['type']+'\t0'
@@ -180,7 +196,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                 if pct: lines+=['op=M\t0']
                 lines+=['wa=0','wb=0','il='+fmt(amount),'uw=','kj=0','ij='+('0\t0' if pct else value+'\t'+value),'']
             additions[ident]='\r\n'.join(lines)+'\r\n'
-            trace.append(dict(position_id=ident,mode=mode,scope_complete=choice['scope_complete'],reason=reason,scope_evidence=evidence,review_note=caveat,source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],resource_count=len(n['resources']),source_basis=n['source_basis'],target_basis=pos['fields']['pd'],resources=resources,unit_conversion=conversion))
+            trace.append(dict(position_id=ident,mode=mode,scope_complete=choice['scope_complete'],reason=reason,scope_evidence=evidence,review_note=caveat,source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],resource_count=len(resources),excluded_materials=removed,source_basis=n['source_basis'],target_basis=pos['fields']['pd'],resources=resources,unit_conversion=conversion))
         master_lines=[]
         for ref,(typ,name,rid,unit) in new_masters.items():
             master_lines+=['[RMS ZEST '+ref+']','ty='+typ,'na='+name,'id='+rid,'jm='+unit,'ce=0\t\t\t\t\t0\t\t','cw=0\tPLN\t0','wa=0','il='+fmt(totals[ref]),'']
