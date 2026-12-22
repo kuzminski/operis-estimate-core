@@ -41,11 +41,12 @@ def template(path):
         resources={ref:dict(identity=m,price=None,evidence=None) for ref,m in masters.items() if not is_percent(m)},
         engineering_review={p["id"]:None for p in doc["positions"]})
 
-def calculate(path,book):
+def calculate(path,book,*,scenario=False):
     doc,local,masters=inventory(path)
     if book.get("source_sha256")!=doc["source_sha256"]:raise ValueError("Price book/source mismatch")
     purpose=book.get("purpose")
     if purpose not in ("TECHNICAL_TRIAL_NOT_MARKET_PRICES","EVIDENCED_PRICING_TRIAL"):raise ValueError("Explicit trial purpose required")
+    if scenario and purpose!="EVIDENCED_PRICING_TRIAL":raise ValueError("Scenario requires evidenced prices")
     policy=book["policy"]
     if policy["base"]!="RS":raise ValueError("Only explicit RS markup policy supported")
     kp,kz,z=(dec(policy[k])/100 for k in ("kp","kz","z"))
@@ -71,9 +72,13 @@ def calculate(path,book):
         rid=p["id"]; q=dec(p["quantity"])
         row=dict(id=rid,description=p["description"],basis=basis(p),quantity=str(q),unit=p["unit"],issues=[],links=[])
         issues=row["issues"]; rawlinks=local[rid]
-        if q<=0 or not basis(p) or len(p["pd5"])<3 or p["pd5"][1]!="KATSRC_KATAL" or p["pd5"][2]!=basis(p)[1] or not p["links"]:
+        if scenario:
+            if q<=0 or not p["links"]:issues.append("SCENARIO_RMS_MISSING")
+        elif q<=0 or not basis(p) or len(p["pd5"])<3 or p["pd5"][1]!="KATSRC_KATAL" or p["pd5"][2]!=basis(p)[1] or not p["links"]:
             issues.append("NATIVE_CATALOG_NOT_RESTORED")
-        issues.extend(x for x in p["issues"] if x!="PERCENT_REQUIRES_EXPLICIT_BASE")
+        ignored={"PERCENT_REQUIRES_EXPLICIT_BASE"}
+        if scenario:ignored.add("UNRESOLVED_OR_MODIFIED_BASIS")
+        issues.extend(x for x in p["issues"] if x not in ignored)
         if len(rawlinks)!=len(p["links"]):raise ValueError("Link parser disagreement")
         ids=set(); percent={}; links=[]
         for raw,l in zip(rawlinks,p["links"]):
@@ -111,7 +116,11 @@ def calculate(path,book):
         row["links"]=links
         row["engineering_review"]=reviews.get(rid)
         row["engineering_warnings"]=[]
-        if purpose=="EVIDENCED_PRICING_TRIAL":
+        if scenario:
+            review=reviews.get(rid)
+            if not isinstance(review,dict) or review.get("scope_complete") is not True or not isinstance(review.get("reason"),str) or not review["reason"].strip():
+                issues.append("SCENARIO_SCOPE_INCOMPLETE")
+        elif purpose=="EVIDENCED_PRICING_TRIAL":
             try:evidence(reviews.get(rid))
             except (ValueError,TypeError):issues.append("ENGINEERING_REVIEW_REQUIRED")
         # A specific functional conflict is detectable even when the BOQ text
@@ -142,7 +151,10 @@ def calculate(path,book):
         partial_net=total(sums+kt+pt+zt),net=None,complete=bool(rows) and all(r["status"]=="PRICED_TRIAL" for r in rows),
         engineering_warnings=sum(bool(r["engineering_warnings"]) for r in rows),rounding_policy="PER_LINK_HALF_UP",
         percent_monetary_calibration="REQUIRED",native_markup_calibration="REQUIRED",production_approved=False)
-    if report["complete"]:report["net"]=report["partial_net"]
+    if scenario:
+        report["valuation_mode"]="SCENARIO_NOT_NATIVE_CATALOG_RESTORE"
+        report["scenario_net"]=report["partial_net"] if report["complete"] else None
+    elif report["complete"]:report["net"]=report["partial_net"]
     return doc,masters,prices,report
 
 def summary(d,kz,kp,z,policy,with_markup,unit=False):
