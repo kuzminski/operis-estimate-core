@@ -10,6 +10,12 @@ class EngineeringSemanticTests(unittest.TestCase):
     def test_actual_catalog_wording(self):
         self.assertIn("INSTALLATION_VS_REPLACEMENT",compare("Montaż zaworu zwrotnego DN50","Wymiana zaworu zwrotnego o śr. 50 mm")["semantic_conflicts"])
         self.assertIn("JOINING_TECHNOLOGY",compare("Montaż kolana elektrooporowego PE","Połączenie rur PE metodą zgrzewania czołowego")["semantic_conflicts"])
+    def test_installed_material_and_scope(self):
+        self.assertIn("INSTALLED_MATERIAL",compare("Włączenie do rury stalowej - montaż trójnika żeliwnego DN80","Montaż trójników stalowych DN80")["semantic_conflicts"])
+        self.assertIn("WORK_FUNCTION",compare("Wykop mechaniczny","Mechaniczne zasypywanie wykopów")["semantic_conflicts"])
+        self.assertIn("OVERLAPPING_COMBINED_EARTHWORK",compare("Zasypanie mechaniczne","Mechaniczne wykopanie i zasypanie rowu")["semantic_conflicts"])
+        self.assertIn("CABLE_SERVICE",compare("Ułożenie kabla YKY 5x10","Okablowanie urządzeń teletransmisyjnych kablem YTKSNX")["semantic_conflicts"])
+        self.assertTrue(compare("Montaż zaworu zwrotnego","Zawory przelotowe i zwrotne")["ambiguous_variant"])
     def test_roles(self):
         self.assertTrue(compare("Zagęszczenie zasypki","Zagęszczanie gruntu")["role_confirmed"])
         self.assertIn("WORK_FUNCTION",compare("Zagęszczanie gruntu","Wykop mechaniczny")["semantic_conflicts"])
