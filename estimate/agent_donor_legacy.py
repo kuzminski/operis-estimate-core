@@ -124,6 +124,38 @@ def normalize(source, observation, *, fixed_materials=False):
                 source_description=pos['na'], resources=result, prices_included=False)
 
 
+def material_identity(source, observation, ref):
+    """Verify an observed physical material identity only, not its norm.
+    
+    Historical modifiers and fixed amounts are deliberately irrelevant to
+    this identity-only lookup. The original source, position and exact
+    linked master must still agree with the database observation.
+    """
+    data = Path(source).read_bytes()
+    if digest(data) != observation['source_sha256']:
+        raise ValueError('Original ATH SHA mismatch')
+    pos, links, masters = source_position(data, observation['position_id'])
+    pd = pos.get('pd', '').split('\t')
+    if (len(pd) != 7 or key(dict(catalog_type=pd[1], catalog_no=pd[3], position_no=pd[4])) != key(observation)
+        or pd[0] != observation['publisher'] or pos.get('jm') != observation['unit_raw']
+        or pos.get('na') != observation['description'] or pos.get('ob') != observation['quantity']):
+        raise ValueError('Database/source position mismatch')
+    linked=[raw for k,raw in links if k==ref]
+    observed=[r for r in observation['rms'] if r['rms_ref']==ref]
+    if len(linked)!=1 or len(observed)!=1 or ref not in masters:
+        raise ValueError('Unique linked material identity required')
+    m=masters[ref]; o=observed[0]
+    if m.get('ty')!='M' or m.get('jm','').startswith('%\t'):
+        raise ValueError('Replacement must be a physical material')
+    if (m.get('ty'),m.get('na'),m.get('id'),m.get('jm')) != (o['type'],o['resource_name'],o['resource_id'],o['resource_unit']):
+        raise ValueError('Database/source master mismatch')
+    raw=linked[0]
+    if (raw.get('nz'),raw.get('np'),raw.get('il')) != (o['norm_nz'],o['np'],o['amount_il']):
+        raise ValueError('Database/source link mismatch')
+    return dict(name=m['na'],resource_id=m['id'],unit_raw=m['jm'],source_sha256=observation['source_sha256'],
+                pair_id=observation['pair_id'],source_position=observation['position_id'],rms_ref=ref)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--packet', type=Path, required=True)
