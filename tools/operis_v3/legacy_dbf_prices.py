@@ -9,7 +9,7 @@ import argparse,hashlib,json,re,struct,unicodedata,zipfile
 from collections import defaultdict,Counter
 from decimal import Decimal as D
 from pathlib import Path
-from operis_pricing import native_observations,dec,sha
+from operis_pricing import native_observations,dec,sha,evidence,dateval,txt
 
 def norm(s):
     return " ".join("".join(c for c in unicodedata.normalize("NFKD",s.casefold().replace("ł","l"))
@@ -114,14 +114,80 @@ def report(ath,zip_path,folder,period,region,limit=8):
         counts=dict(Counter(x["status"] for x in results)),approved_prices=0,
         status="HISTORICAL_CANDIDATES_ONLY_VERIFY_LICENSE_PRICE_CONVENTION_AND_PERIOD")
 
+def resolve(ath,zip_path,folder,period,region,day,policy):
+    """Select exact prices or explicitly reviewed candidates; never invent price.
+    A historical valuation date and documented source authorization are required.
+    CP offers require explicit confirmation of unit, VAT and purchase-cost basis.
+    """
+    from native_full_pricing import template
+    from calendar import monthrange
+    from datetime import date
+    source=report(ath,zip_path,folder,period,region,limit=30)
+    year=2000+int(period[1:]); start=3*(int(period[0])-1)+1; end=start+2
+    first=date(year,start,1);last=date(year,end,monthrange(year,end)[1])
+    if not first<=dateval(day)<=last:raise ValueError("Valuation date outside source quarter; historical benchmark only")
+    if folder!=f"{period[0]}kw{year}":raise ValueError("Use base folder without a when Kz is separate")
+    if policy.get("archive_sha256")!=source["archive_sha256"]:raise ValueError("Price permission/source mismatch")
+    if policy.get("convention")!="PLN_NET_RESOURCE_WITHOUT_KZ":raise ValueError("Unverified price convention")
+    auth=evidence(policy["source_evidence"])
+    book=template(ath);book.update(purpose="EVIDENCED_PRICING_TRIAL",region=region,date=day)
+    choices=policy.get("choices",{})
+    if set(choices)-set(book["resources"]):raise ValueError("Unknown resource selection")
+    queue=[]
+    for row in source["matches"]:
+        ref=row["ref"]
+        if row["status"]=="PERCENT_DERIVED":continue
+        choice=choices.get(ref,{})
+        cand=None;override=None
+        if "owner_price" in choice:
+            if row["identity"]["ty"]!="R\t0":raise ValueError("Owner labor override only; other rates require priced evidence")
+            override=dec(choice["owner_price"]);ev=evidence(choice["evidence"])
+        elif choice:
+            selected=[x for x in row["candidates"] if x["locator"]==choice.get("locator")]
+            if len(selected)!=1:raise ValueError("Selected price row absent from fresh candidate report: "+ref)
+            cand=selected[0]
+            evidence(choice["evidence"])
+            if cand["table"]=="CP" and choice.get("offer_unit_vat_kz_verified") is not True:
+                raise ValueError("Supplier price convention must be confirmed")
+        else:
+            exact=[x for x in row["candidates"] if x["quality"]=="EXACT_CODE_NAME_UNIT"] if row["status"]=="EXACT_REVIEW" else []
+            if len(exact)==1:cand=exact[0]
+        if cand is None and override is None:
+            queue.append(dict(ref=ref,identity=row["identity"],status=row["status"],candidates=row["candidates"]))
+            continue
+        if cand:
+            ev=dict(auth,locator=cand["locator"],archive_sha256=source["archive_sha256"],
+                    selection_evidence=choice.get("evidence"),published_quarter=period)
+            value=cand["price"]
+        else:value=str(override)
+        book["resources"][ref].update(price=value,evidence=ev,currency="PLN",convention="PLN_NET_RESOURCE",
+            region=region,valid_from=first.isoformat(),valid_until=last.isoformat())
+    return book,dict(source_sha256=source["ath_sha256"],archive_sha256=source["archive_sha256"],
+        matched=len(book["resources"])-len(queue),unresolved=queue,complete=not queue,
+        engineering_review_required=True,production_approved=False)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("ath","archive","report"):p.add_argument("--"+k,type=Path,required=True)
     for k in ("folder","period","region"):p.add_argument("--"+k,required=True)
     p.add_argument("--limit",type=int,default=8)
+    p.add_argument("--policy",type=Path)
+    p.add_argument("--date")
+    p.add_argument("--book",type=Path)
     a=p.parse_args()
     if not 1<=a.limit<=30:raise ValueError("Limit 1..30")
-    r=report(a.ath,a.archive,a.folder,a.period,a.region,a.limit)
-    with a.report.open("x",encoding="utf-8") as f:json.dump(r,f,ensure_ascii=False,indent=2)
-    print(json.dumps({k:r[k] for k in ("source_counts","counts","status")},ensure_ascii=False))
+    if a.policy:
+        if not a.date or not a.book:raise ValueError("Policy resolution requires --date and --book")
+        if a.book.resolve()==a.report.resolve() or a.book.exists() or a.report.exists():raise FileExistsError("New distinct outputs required")
+        book,r=resolve(a.ath,a.archive,a.folder,a.period,a.region,a.date,json.loads(a.policy.read_text(encoding="utf-8-sig")))
+        with a.book.open("x",encoding="utf-8") as f:json.dump(book,f,ensure_ascii=False,indent=2)
+        try:
+            with a.report.open("x",encoding="utf-8") as f:json.dump(r,f,ensure_ascii=False,indent=2)
+        except Exception:a.book.unlink(missing_ok=True);raise
+        print(json.dumps({"matched":r["matched"],"unresolved":len(r["unresolved"])}))
+    else:
+        if a.book or a.date:raise ValueError("Book/date require policy")
+        r=report(a.ath,a.archive,a.folder,a.period,a.region,a.limit)
+        with a.report.open("x",encoding="utf-8") as f:json.dump(r,f,ensure_ascii=False,indent=2)
+        print(json.dumps({k:r[k] for k in ("source_counts","counts","status")},ensure_ascii=False))
 if __name__=="__main__":main()
