@@ -134,3 +134,28 @@ audit_native_pricing only when the project summary, position summary,
 component unit costs, quantity and rounded unit price reconcile exactly.
 No generic rounding tolerance or automatic extension to markup/multi-position
 estimates. Next gate: restore and save the separate ten-position catalog probe.
+
+
+## Owner batch restoration acceptance — 2026-12-22
+
+Owner restored the ten-position sparse probe in one batch in a few seconds
+and supplied the resulting native ATH. File-level read-back: 10/10 IDs,
+bases, units, measured quantities and descriptions preserved, all ten with
+KATSRC_KATAL; order preserved. 42 RMS links, 21 distinct master references.
+37 absolute links reconcile to measured quantity times unit norm. Five
+percentage links require monetary calibration, not a normative approval.
+Five distinct positions share the compaction basis and resource masters.
+
+Native percent topology: five local percent links, 14 material base-member
+links. The observed np=1/0/<id> references the percentage link's position-local
+id, not the global RMS master number. All five references resolve. Because
+rates in this export are zero, monetary percent semantics and rounding are
+still unqualified. Added audit_percent_links.py to check topology and compare
+observed nonzero values with the linked material base calculation. Next:
+calibrate a priced native export with explicit Kp/Kz/Z and nonzero rates.
+
+Import success is distinct from engineering selection. At least one restored
+position reveals a material/function mismatch (a through valve in a check
+valve BOQ item); the proposed basis must be corrected before pricing. The
+five compaction quantities are scenario-only, not final measurements.
+No case data or commercial catalog content committed.
