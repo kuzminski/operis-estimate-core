@@ -66,7 +66,7 @@ class AgentDraftTests(unittest.TestCase):
     def test_native_reference_qualification_exact(self):
         with tempfile.TemporaryDirectory() as root:
             a=Path(root)/"probe.ath"; b=Path(root)/"restored.ath"
-            base="[KOSZTORYS ATHENASOFT]\r\n[POZYCJA]\r\nid=1\r\npd=TEST\tKNR\t9-99 9999-02\t9-99\t9999-02\t\t1\r\njm=m\t040\r\n"
+            base="[KOSZTORYS ATHENASOFT]\r\n[POZYCJA]\r\nid=1\r\npd=TEST\tKNR\t9-99 9999-02\t9-99\t9999-02\t\t1\r\njm=m\t040\r\nna=rura PE DN 90\r\nob=2\t2\t\t1\r\n"
             a.write_bytes(base.encode("cp1250"))
             b.write_bytes((base.replace("[POZYCJA]","[RMS ZEST 5]\r\n[POZYCJA]")+"pd5=TEST\tKATSRC_KATAL\tKNR 9-99 9999-02\t\r\n[RMS 5]\r\n").encode("cp1250"))
             evidence,proof=native_evidence(a,b)
@@ -76,6 +76,8 @@ class AgentDraftTests(unittest.TestCase):
             self.assertEqual(report["counts"]["NATIVE_REFERENCE_DRAFT"],1)
             self.assertIn("9999-02",data.decode("cp1250"))
             b.write_bytes(b.read_bytes().replace(b"[RMS 5]",b"[RMS 6]"))
+            self.assertEqual(native_evidence(a,b)[1]["matched_bases"],0)
+            b.write_bytes((base.replace("[POZYCJA]","[RMS ZEST 5]\r\n[POZYCJA]")+"pd5=TEST\tKATSRC_KATAL\tKNR 9-99 9999-02\t\r\n[RMS 5]\r\n").replace("ob=2\t2","ob=3\t3").encode("cp1250"))
             self.assertEqual(native_evidence(a,b)[1]["matched_bases"],0)
 
     def test_never_silent_quantity_or_unit_changes(self):
