@@ -69,3 +69,33 @@ from splitting easy rows. Compare restored catalog identity, units, quantities,
 variant responses and RMS with the licensed software. Compare final prices,
 R/M/S and markups after recalculation. Native integration and catalog-preserving
 priced ATH are not qualified by synthetic CI.
+
+
+## Concrete bridge calibration (2026-12-22)
+
+- The previous licensed STANDARD three-position probe reordered IDs 1,2,3 to
+  2,1,3. Native read-back now matches by stable IDs and compares descriptions,
+  quantities, units, bases and RMS consistency; reordering is reported
+  separately. A new basis/description or renumbering requires explicit review.
+- Use the batch command to run a complete explicit engineering proposal plan:
+  `python -m estimate.agent_catalog_batch --index BOUND.sqlite --pdf JOB.pdf --ledger ledger.json --permission permission.json --plan plan.json --native-probe original.ath --native-restored native.ath --output PROBA_INCOMPLETE_JOB.ath --report result.json`.
+  Plan schema: author, pdf_sha256, transcription_sha256, choices keyed by
+  page:derived-locator, using the existing choose action contract. All
+  resulting rows must be accounted for. It does not bypass permission checks.
+- A narrow priced native probe now tests the missing combination of actual
+  catalog identity, restored neutral absolute RMS and prices:
+  `python tools/operis_v3/native_priced_probe.py --source NATIVE.ath --scenario trial.json --output PROBA_PRICED_NATIVE_TEST.ath --report result.json`.
+  Trial scenario requires source_sha256, purpose
+  TECHNICAL_TRIAL_NOT_MARKET_PRICES, position_ids, prices_by_native_ref.
+  It creates a fresh OPERIS file, preserves pd/pd5/native master identities and
+  exact observed neutral norm fields, never rewrites the original native
+  file, copies no checksum, and has no markup/percent/opaque material
+  reference support. Native import, editability and saved ATH read-back remain
+  mandatory before extending this narrow contract.
+- Verify actual native markup summary after save (not prose assumptions):
+  `python tools/operis_v3/audit_native_pricing.py --ath NATIVE_PRICED.ath --kp 65 --kz 10 --z 12 --report markup.json`.
+  This audit checks explicit rates, bases and allocations, direct/net totals,
+  and reports differences from aggregate rounding. It does not establish
+  UI behavior or original norm validity.
+
+Keep original/reference ATH, diagnostic index and all case data outside Git.
