@@ -60,7 +60,12 @@ def profile(text):
     if roles&({"tee","reducer","elbow","coupler","flange_adapter","check_valve","gate_valve",
                "through_valve","excavate","backfill","compact","bedding","insulate","chamber"}):
         roles.discard("pipe")
-    if "compact" in roles:roles.discard("backfill")
+    # A noun such as "wykopu" in a backfill description is not excavation.
+    if "backfill" in roles and not re.search(r"\b(?:wykopan|wykopywan|odspaj)\w*",s):
+        if not re.match(r"^(?:mechaniczn\w*\s+|reczn\w*\s+)?wykop\b",s):
+            roles.discard("excavate")
+    if "compact" in roles and not re.search(r"\bzasypywa\w*|\bzasypan\w*",s):
+        roles.discard("backfill")
     tags={k for k,p in GENERIC.items() if re.search(p,s)}
     return roles,tags
 
@@ -83,11 +88,22 @@ def compare(source,candidate):
     sa,ca=core.norm(source),core.norm(candidate)
     if re.search(r"\b(?:montaz|ukladan|ulozen|wykonan)\w*",sa) and re.search(r"\b(?:wymian|demontaz|rozbiork|remont)\w*",ca):
         conflicts.append("INSTALLATION_VS_REPLACEMENT")
+    # Explicit material of the installed fitting, not the existing pipe.
+    material=r"(?:trojnik\w*|redukcj\w*|kolan\w*|ksztaltk\w*|zasuw\w*)\s+(zeliw\w*|stal\w*|mosiadz\w*)"
+    sm=re.search(material,sa);cm=re.search(material,ca)
+    if sm and cm and sm[1][:4]!=cm[1][:4]:conflicts.append("INSTALLED_MATERIAL")
+    if a&{"excavate","backfill","compact"} and len(a&{"excavate","backfill","compact"})==1 and len(b&{"excavate","backfill","compact"})>1:
+        conflicts.append("OVERLAPPING_COMBINED_EARTHWORK")
+    if "cable" in a and re.search(r"\byky\b",sa) and re.search(r"\b(?:ytks\w*|swiatlowod\w*|teletransmis\w*)",ca):
+        conflicts.append("CABLE_SERVICE")
+    if "insulate" in a and not "insulate" in b and not re.search(r"\bizolacj\w*|\botulin\w*",ca):
+        conflicts.append("INSULATION_SCOPE")
+    ambiguous_variant=any(len(b&g)>1 and bool(a&g) for g in GROUPS)
     coverage=len(a&b)/len(a) if a else 0
     return dict(source_roles=sorted(a),candidate_roles=sorted(b),source_tags=sorted(at),
         candidate_tags=sorted(bt),semantic_conflicts=sorted(set(conflicts)),
         role_coverage=coverage,role_confirmed=bool(a and a<=b),
-        generic_variant=bool(a and not a<=b and not conflicts))
+        generic_variant=bool(a and not a<=b and not conflicts),ambiguous_variant=ambiguous_variant)
 
 def queries(description):
     roles,tags=profile(description)
