@@ -8,14 +8,41 @@ import re
 from estimate import agent_core as core
 
 
+# Spelling only; never convert szt. to a joint, or 100 m3 to m3 here.
+UNIT_ALIASES = {
+    "mb":"m","m.b.":"m","m.b":"m","metr biezacy":"m",
+    "zlacz.":"zlacze","zlacz":"zlacze","zlacza":"zlacze",
+}
+
 def unit_key(value):
     k=core.unit(value)
-    return "m" if k in ("mb","m.b.","m.b","metr biezacy") else k
+    return UNIT_ALIASES.get(k,k)
+
+def unit_keys(value):
+    key=unit_key(value)
+    return sorted({key,*(k for k,v in UNIT_ALIASES.items() if v==key)})
 
 
 def cable_sections(description):
-    return set(re.findall(r"\b(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)\b",
-                          core.norm(description).replace(",",".")))
+    s=core.norm(description).replace(",",".")
+    if not re.search(r"\b(?:kabl[a-z]*|przewod[a-z]*|yky|ydy|yaky)\b",s):
+        return set()
+    return set(re.findall(r"(?<![\w])(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)(?![\w])",s))
+
+def diameter_bounds(description):
+    """Recognize only explicit diameter context, not layer thickness/length.
+    Return range endpoints, without converting nominal DN to outer diameter.
+    """
+    s=core.norm(description).replace(",",".")
+    prefix=r"(?:\bdn\b|\bfi\b|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn|nom)[a-z]*\.?\s*)?(?:[:=]\s*)?"
+    out=[]
+    from decimal import Decimal
+    for m in re.finditer(prefix+r"(?:od\s*)?(\d+(?:\.\d+)?)\s*(?:-|–|do)\s*(\d+(?:\.\d+)?)",s):
+        lo,hi=map(Decimal,m.groups())
+        if lo<=hi: out.append((lo,hi))
+    for m in re.finditer(prefix+r"do\s*(\d+(?:\.\d+)?)",s):
+        out.append((Decimal(0),Decimal(m.group(1))))
+    return out
 
 
 def lexical_tokens(description):
@@ -34,9 +61,11 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
     if not 1<=limit<=100:
         raise ValueError("limit must be 1..100")
     key=unit_key(row["unit"])
+    keys=unit_keys(row["unit"])
+    placeholders=",".join("?" for _ in keys)
     query=core.norm(row.get("basis_code"))
     if query:
-        candidates=db.execute("SELECT * FROM entries WHERE code_key=? AND unit_key=? ORDER BY id",(query,key)).fetchall()
+        candidates=db.execute("SELECT * FROM entries WHERE code_key=? AND unit_key IN ("+placeholders+") ORDER BY id",(query,*keys)).fetchall()
     else:
         words=sorted(core.words(row["description"]))
         if not words or not key:
@@ -45,9 +74,14 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
         prefixes=['"'+(w[:5] if w.isalpha() and len(w)>6 else w)+'"'+('*' if w.isalpha() and len(w)>6 else '') for w in words[:40]]
         queries=list(dict.fromkeys([" AND ".join(prefixes)," OR ".join(terms)," OR ".join(prefixes)]))
         found={}
+        hint=core.norm(row.get("search_code"))
+        if hint:
+            for candidate in db.execute("SELECT * FROM entries WHERE code_key=? AND unit_key IN ("+
+                                        placeholders+") ORDER BY id",(hint,*keys)):
+                found[candidate["id"]]=candidate
         for fts in queries:
-            result=db.execute("""SELECT e.* FROM search JOIN entries e ON e.id=search.id
-                WHERE search MATCH ? AND e.unit_key=? ORDER BY bm25(search),e.id LIMIT 400""",(fts,key)).fetchall()
+            result=db.execute("SELECT e.* FROM search JOIN entries e ON e.id=search.id "
+                "WHERE search MATCH ? AND e.unit_key IN ("+placeholders+") ORDER BY bm25(search),e.id LIMIT 400",(fts,*keys)).fetchall()
             found.update((r["id"],r) for r in result)
         candidates=list(found.values())
     ranked=[]
@@ -58,19 +92,23 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
         a=assess(db,original,row,evidence)
         a["rank_score"]=lexical_score(row["description"],c["description"])
         a["exact_description"]=core.norm(row["description"])==core.norm(c["description"])
+        a["search_hint_match"]=bool(row.get("search_code") and core.norm(row["search_code"])==core.norm(c["code"]))
         ranked.append(a)
     def order(a):
         conflict=any(a.get(k) for k in ("dimension_conflict","material_conflict","action_conflict","cable_conflict"))
-        return (conflict,not a["exact_description"],-a["rank_score"],a["code"],a["edition"],a["id"])
+        return (conflict,not a["exact_description"],not a["search_hint_match"],-a["rank_score"],a["code"],a["edition"],a["id"])
     return sorted(ranked,key=order)[:limit]
 
 
-def propose_decisions(review, author="OPERIS catalog-first agent"):
+def propose_decisions(review, author="OPERIS catalog-first agent", *, allow_native_probe=False):
     """Automatic proposals only; ambiguous or complex rows remain visible.
     Agent may revise choices and select other exact catalog IDs with reasons.
     Final exporter independently rebuilds review and validates decisions.
     """
     choices={}
+    def eligible(c):
+        return c.get("draft_eligible") or c.get("inferred_basis_review_eligible") or (
+            allow_native_probe and c.get("experimental_probe_eligible"))
     for row in review["items"]:
         candidates=row.get("candidates",[])
         valid=[x for x in candidates if not any(x.get(k) for k in
@@ -82,25 +120,31 @@ def propose_decisions(review, author="OPERIS catalog-first agent"):
                 (not row.get("basis_edition") or core.norm(x["edition"])==core.norm(row["basis_edition"]))]
             if len(exact)==1:
                 c=exact[0]
-                if c.get("draft_eligible") or c.get("source_basis_eligible"):
-                    selected=c;action="select" if c.get("draft_eligible") else "source_basis"
+                if c.get("draft_eligible") or c.get("source_basis_eligible") or (allow_native_probe and c.get("experimental_probe_eligible")):
+                    selected=c;action="select" if c.get("draft_eligible") else "source_basis" if c.get("source_basis_eligible") else "native_probe"
                     reason="Unique source-declared catalog basis; native RMS restoration required"
         else:
             exact=[x for x in valid if x.get("exact_description")]
-            if len(exact)==1 and (exact[0].get("draft_eligible") or exact[0].get("inferred_basis_review_eligible")):
+            if len(exact)==1 and eligible(exact[0]):
                 selected=exact[0];reason="Unique exact description and compatible native unit; draft pending Norma"
             elif not exact and valid:
                 ordered=sorted(valid,key=lambda x:(-x.get("rank_score",0),x["id"]))
                 c=ordered[0]; runner=ordered[1].get("rank_score",0) if len(ordered)>1 else 0
-                if (c.get("draft_eligible") or c.get("inferred_basis_review_eligible")) and c.get("rank_score",0)>=0.86 and c["rank_score"]-runner>=0.15:
+                if eligible(c) and c.get("rank_score",0)>=0.86 and c["rank_score"]-runner>=0.15:
                     selected=c;reason="Strong separated lexical match; engineering and native RMS review required"
         if selected:
             if not selected.get("draft_eligible") and selected.get("inferred_basis_review_eligible") and not row.get("basis_code"):
                 action="native_review"
                 reason+="; native variant unresolved, no norms asserted"
+            if action=="select" and not selected.get("draft_eligible") and allow_native_probe and selected.get("experimental_probe_eligible"):
+                action="native_probe"
+            if action=="native_probe":
+                reason+="; interpolation-dependent experimental probe, no norms asserted"
             choices[row["id"]]=dict(action=action,candidate_id=selected["id"],reason=reason)
             if action=="native_review":
                 choices[row["id"]]["confirm_native_review"]=True
+            if action=="native_probe":
+                choices[row["id"]]["confirm_native_probe"]=True
         else:
             choice=dict(action="defer",reason="No unique safe automatic selection; inspect candidates/native variant")
             if candidates:
