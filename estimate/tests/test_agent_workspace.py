@@ -251,6 +251,22 @@ class WorkspaceTests(unittest.TestCase):
         ws.apply_donors(self.job,cp2,donors)
         self.assertNotIn("rates",ws.load(self.job)["active"])
         self.assertNotIn("delivery",ws.load(self.job)["active"])
+        ws.price_packet(self.job)
+        pp2=self.p/"donor-price-choices2.json";ws.write(pp2,ws.read(self.get("price_packet","price-choices.template.json")))
+        ws.resolve_prices(self.job,pp2)
+        scope=ws.read(self.get("donor","scope.template.json"))
+        for item in scope["positions"].values():item.update(scope_complete=True,reason="synthetic complete operation")
+        sp2=self.p/"donor-scope2.json";ws.write(sp2,scope)
+        ws.deliver(self.job,sp2)
+        self.assertEqual(ws.status(self.job)["delivery"]["priced_positions"],1)
+        self.assertIsNone(ws.status(self.job)["delivery"]["scenario_net"])
+        scope["positions"]["2"]["scope_completion_reason"]="Reviewed synthetic scope against its BOQ"
+        sp3=self.p/"donor-scope3.json";ws.write(sp3,scope)
+        ws.deliver(self.job,sp3)
+        r=ws.status(self.job)["delivery"]
+        self.assertEqual(r["priced_positions"],2)
+        self.assertEqual(r["scenario_net"],"228.60")
+        self.assertIsNone(r["net"])
 
     def test_reject_git_worktree(self):
         with self.assertRaisesRegex(ValueError,"outside Git"):ws.private(ws.REPO/"private-jobs")
