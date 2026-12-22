@@ -91,8 +91,10 @@ def validate_render(source,output,report):
     return dict(ath_sha256=sha(output),positions=len(new),native_ui_acceptance="REQUIRED",
                 percent_links=pct["percent_links"],identity_readback="PASS")
 
-def deliver(draft,draft_report,restored,library,scope,profile,out):
+def deliver(draft,draft_report,restored,library,scope,profile,out,origin=None):
     out=Path(out)
+    if origin is not None and origin.get("ath_sha256")!=sha(restored):
+        raise ValueError("Native origin must bind input ATH")
     if scope.get("restored_sha256")!=sha(restored):
         raise ValueError("Scope review must bind restored bytes")
     book, result=resume(draft,draft_report,restored,library,profile["region"],profile["valuation_date"],
@@ -152,7 +154,8 @@ def deliver(draft,draft_report,restored,library,scope,profile,out):
     write(out/"delivery.json",dict(state=state,priced_positions=priced_positions,total_positions=total_positions,
         net=net,partial_net=partial_net,priced_ath=output.name if output else None,full_handoff=original.name,
         tasks=result["tasks"],task_counts=result["task_counts"],valuation_date=profile["valuation_date"],
-        region=profile["region"],production_approved=False,native_ui_acceptance="REQUIRED",
+        region=profile["region"],native_origin=origin or {"origin":"ATH_OBSERVATION_NOT_INDEPENDENTLY_QUALIFIED"},
+        production_approved=False,native_ui_acceptance="REQUIRED",
         note="Subset amount is not the job total. Full handoff contains every source operation."))
     return read(out/"delivery.json")
 
@@ -160,7 +163,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("draft","draft-report","restored","library","scope","profile","output-dir"):
         p.add_argument("--"+k,type=Path,required=True)
+    p.add_argument("--origin",type=Path)
     a=p.parse_args()
-    r=deliver(a.draft,a.draft_report,a.restored,read(a.library),read(a.scope),read(a.profile),a.output_dir)
+    r=deliver(a.draft,a.draft_report,a.restored,read(a.library),read(a.scope),read(a.profile),a.output_dir,read(a.origin) if a.origin else None)
     print(json.dumps({k:r[k] for k in ("state","priced_positions","total_positions","net","partial_net")}))
 if __name__=="__main__":main()

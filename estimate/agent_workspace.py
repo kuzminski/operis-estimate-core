@@ -365,7 +365,7 @@ def deliver(job, scope, quotes=None):
         native_tool("agent_delivery.py","--draft",artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath"),
             "--draft-report",artifact(s,"handoff","selection.json"),"--restored",restored,
             "--library",out/"combined-rates.json","--scope",out/"scope.json",
-            "--profile",input_path(s,"profile"),"--output-dir",out)
+            "--profile",input_path(s,"profile"),"--origin",artifact(s,"native","native-origin.json"),"--output-dir",out)
 
 
 def status(job):

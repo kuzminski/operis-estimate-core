@@ -86,6 +86,8 @@ def packet(target,selection,probe,reference):
     for r in source["positions"]:
         if r["id"] in observed and r["id"] in qualified:
             by_key[key(r)].add(digest(topology(r,local[r["id"]])))
+        else:
+            by_key[key(r)].add("UNQUALIFIED_OBSERVATION")
     rows=[]
     for ident,row in target_ids.items():
         item=reports[ident]; c=item.get("candidate") or {}; k=key(row)

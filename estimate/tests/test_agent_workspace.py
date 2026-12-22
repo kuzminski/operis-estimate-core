@@ -112,6 +112,48 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(ws.status(self.job)["active_stage"],"catalog")
         self.assertTrue(full.exists())
 
+    def test_reference_seed_and_priced_subset(self):
+        # Paired first native restore has a smaller measured quantity;
+        # the same exact neutral norm may be reused at the target quantity.
+        probe=self.p/"probe.ath"; reference=self.p/"reference.ath"
+        s=pos(1,31,"Pipe PE DN 90")
+        s=s.replace("ob=2\t2\t\t1","ob=1\t1\t\t1").replace("il=2\r\n","il=1\r\n").replace("il=1\r\nij=0,5","il=0,5\r\nij=0,5")
+        probe.write_bytes((HEADER+s[:s.index("[RMS 5]")]).replace(
+            "pd5=TEST\tKATSRC_KATAL\tKNR 9-99 9999-01\t\r\n","").encode("cp1250"))
+        reference.write_bytes((HEADER+MASTERS+s).encode("cp1250"))
+        self.job=self.p/"Reference job"
+        ws.init(self.job,self.pdf,self.index,self.permit,self.archive,self.profile,self.auth,
+                native_probe=probe,native_reference=reference)
+        self.prepare_export()
+        ws.reference_packet(self.job)
+        packet=ws.read(self.get("reference_packet","reference-packet.json"))
+        self.assertEqual(packet["eligible_positions"],2)
+        choice=ws.read(self.get("reference_packet","reference-choices.template.json"))
+        choice["choices"]={"1":dict(donor_position="1",variant_confirmed=True,reason="synthetic exact reference",
+            material_evidence="same synthetic material and size")}
+        bad=self.p/"bad-reference-choice.json"
+        wrong=json.loads(json.dumps(choice));wrong["choices"]["1"]["donor_position"]="wrong"
+        ws.write(bad,wrong)
+        with self.assertRaises(Exception):ws.seed_rms(self.job,bad)
+        self.assertEqual(ws.status(self.job)["active_stage"],"reference_packet")
+        cp=self.p/"reference-choice.json";ws.write(cp,choice)
+        ws.seed_rms(self.job,cp)
+        self.assertEqual(ws.status(self.job)["native_origin"]["origin"],"REFERENCE_REUSED_NOT_NATIVE_SAVE")
+        seeded=self.get("native","PROBA_REFERENCE_RMS_JOB.ath").read_bytes()
+        self.assertEqual(seeded.count(b"[POZYCJA]"),2)
+        self.assertIn(b"il=2",seeded)
+        ws.price_packet(self.job)
+        price=self.p/"ref-price.json";ws.write(price,ws.read(self.get("price_packet","price-choices.template.json")))
+        ws.resolve_prices(self.job,price)
+        scope=ws.read(self.get("native","scope.template.json"))
+        scope["positions"]["1"]["engineering_evidence"]=evidence()
+        sp=self.p/"ref-scope.json";ws.write(sp,scope)
+        ws.deliver(self.job,sp)
+        r=ws.status(self.job)["delivery"]
+        self.assertEqual(r["priced_positions"],1)
+        self.assertEqual(r["total_positions"],2)
+        self.assertIsNone(r["net"])
+
     def test_failed_revision_and_input_mutation(self):
         ws.prepare(self.job,self.ledger)
         before=ws.status(self.job)
