@@ -263,19 +263,35 @@ def main():
     p.add_argument("--policy",type=Path)
     p.add_argument("--date")
     p.add_argument("--book",type=Path)
+    p.add_argument("--library-out",type=Path,help="Reusable resolved exact-identity rates for native_job_resume")
     a=p.parse_args()
     if not 1<=a.limit<=30:raise ValueError("Limit 1..30")
     if a.policy:
         if not a.date or not a.book:raise ValueError("Policy resolution requires --date and --book")
-        if a.book.resolve()==a.report.resolve() or a.book.exists() or a.report.exists():raise FileExistsError("New distinct outputs required")
+        paths=[a.book,a.report]+([a.library_out] if a.library_out else [])
+        if len(set(p.resolve() for p in paths))!=len(paths) or any(p.exists() for p in paths):
+            raise FileExistsError("New distinct outputs required")
         book,r=resolve(a.ath,a.archive,a.folder,a.period,a.region,a.date,json.loads(a.policy.read_text(encoding="utf-8-sig")))
         with a.book.open("x",encoding="utf-8") as f:json.dump(book,f,ensure_ascii=False,indent=2)
+        created=[a.book]
         try:
-            with a.report.open("x",encoding="utf-8") as f:json.dump(r,f,ensure_ascii=False,indent=2)
-        except Exception:a.book.unlink(missing_ok=True);raise
+            with a.report.open("x",encoding="utf-8") as f:
+                created.append(a.report);json.dump(r,f,ensure_ascii=False,indent=2)
+            if a.library_out:
+                rates={}
+                for x in book["resources"].values():
+                    if x["price"] is None:continue
+                    k=json.dumps(x["identity"],sort_keys=True,ensure_ascii=False)
+                    if k in rates and rates[k]!=x:raise ValueError("Conflicting resolved identity")
+                    rates[k]=x
+                with a.library_out.open("x",encoding="utf-8") as f:
+                    created.append(a.library_out);json.dump(dict(resources=list(rates.values())),f,ensure_ascii=False,indent=2)
+        except Exception:
+            for p in created:p.unlink(missing_ok=True)
+            raise
         print(json.dumps({"matched":r["matched"],"unresolved":len(r["unresolved"])}))
     else:
-        if a.book or a.date:raise ValueError("Book/date require policy")
+        if a.book or a.date or a.library_out:raise ValueError("Book/date/library require policy")
         r=report(a.ath,a.archive,a.folder,a.period,a.region,a.limit)
         with a.report.open("x",encoding="utf-8") as f:json.dump(r,f,ensure_ascii=False,indent=2)
         print(json.dumps({k:r[k] for k in ("source_counts","counts","status")},ensure_ascii=False))
