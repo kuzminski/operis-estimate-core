@@ -1,5 +1,7 @@
 # OPERIS Estimate Core
 
+**Default for AI agents: [AGENTS.md](AGENTS.md) · [catalog-first autonomous workflow and DBF price sources](docs/AGENT_AUTONOMY.md).** For a PDF-to-ATH task, do not use the legacy individual pricing exporter. Use the native KNR/KNNR workflow, restore actual RMS, then resolve resource prices; disclose every incomplete gate.
+
 **V2 (agent-first, phase 1):** [CLI and private data workflow](docs/AGENT_FIRST_V2.md). The older Django screens remain available as legacy; the new price-free headless workflow is independent of OPERIS Main.
 
 Minimalna aplikacja przeglądarkowa Django dla dwóch kont operatora. Serwer odczytuje PDF z warstwą tekstową, XLSX i tabelaryczny CSV, zapisuje wynik w rewizji, pokazuje sugestie dopasowania, wycenia wyłącznie pozycje z dozwolonym dowodem ceny i generuje arkusz kontroli.
