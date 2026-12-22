@@ -16,7 +16,7 @@ from pathlib import Path
 from estimate.agent_donor_v2 import ALLOWED, digest
 
 POLICY = 'operis.technology-defaults.v1'
-PARAMETERS = ('bedding_thickness_m', 'surround_thickness_m', 'trench_width_m')
+PARAMETERS = ('bedding_thickness_m', 'surround_thickness_m', 'cover_above_crown_m', 'trench_width_m')
 MIN_DOCUMENTS = 2
 
 
@@ -31,50 +31,68 @@ def length_m(value, unit):
     return format(n.normalize(), 'f')
 
 
-# Only explicitly labelled dimensions. No unlabelled numbers, ranges, or DN
-# treated as layer thickness or trench width.
+# Pipe layers are distinct from paving, full surround and cover above crown.
 LENGTH = r'(\d+(?:[.,]\d+)?)\s*(mm|cm|m)\b'
-PATTERNS = {
-    'bedding_thickness_m': r'\bpodsyp\w*(?:\s+[\w.-]+){0,4}\s+(?:grubosc\w*|gr\.?)\s*[:=]?\s*' + LENGTH,
-    'surround_thickness_m': r'\bobsyp\w*(?:\s+[\w.-]+){0,4}\s+(?:grubosc\w*|gr\.?)\s*[:=]?\s*' + LENGTH,
-    'trench_width_m': r'\bwykop\w*(?:\s+[\w.-]+){0,4}\s+(?:szerokosc\w*|szer\.?)\s*[:=]?\s*' + LENGTH,
-}
-SOIL = r'(?:\bgrunt\w*\s+(?:kat\.?|kategor\w*)|\b(?:kat\.?|kategor\w*)\s+grunt\w*)\s*[:=]?\s*(I{1,3}|IV|VI{0,3}|V|[1-8])(?:\s*(?:-|–|—|do)\s*(I{1,3}|IV|VI{0,3}|V|[1-8]))?(?![\w])'
+THICK = r'(?:grubosc\w*|gr\.?)\s*[:=]?\s*'
+WIDTH = r'(?:szerokosc\w*|szer\.?)\s*[:=]?\s*'
+RANGE_TAIL = r'\s*(?:-|–|—|do\b|÷|/)\s*\d'
+SOIL_TOKEN = r'(VIII|VII|III|VI|IV|II|V|I|[1-8])'
+SOIL = (r'(?:\bgrunt\w*(?:\s+(?:such\w*|nawodn\w*|spois\w*|sypk\w*)){0,2}\s*\.?\s*(?:kat\.?|kategor\w*)|'
+        r'\b(?:kat\.?|kategor\w*)\s+gr(?:unt\w*|\.)|'
+        r'\bkat\.\s*(?=[IViv\d]))\s*[:=]?\s*' + SOIL_TOKEN +
+        r'(?:\s*(?:-|–|—|do)\s*' + SOIL_TOKEN + r')?(?![\w])')
 ROMAN = {s: str(i) for i,s in enumerate(('I','II','III','IV','V','VI','VII','VIII'),1)}
+
+
+def role(text):
+    s = folded(text)
+    if re.search(r'\bnawierzch\w*|\bkostk\w*|\bchodnik\w*|\bpodbudow\w*|\bfiltracyjn\w*|\bzag[eę]szcz\w*',s):
+        return None
+    if re.search(r'\bobsyp\w*',s):
+        return 'surround'
+    if re.search(r'\bpodsyp\w*',s) or (
+        re.search(r'\bpodloz\w*',s) and re.search(r'\bkanal\w*|\brur\w*',s)):
+        return 'bedding'
+    if re.search(r'\bwykop\w*|\bkopani\w*',s) and not re.search(
+            r'\bzasyp\w*|\bumocn\w*|\bmontazow\w*|\bjamist\w*|\bfundament\w*\s+budyn\w*',s):
+        return 'excavate'
+    return None
 
 
 def extract(text):
     s = folded(text)
     result = {}
-    for parameter, pattern in PATTERNS.items():
-        values = set()
-        for match in re.finditer(pattern, s):
-            # Reject endpoints of explicit ranges and inequalities.
-            tail = s[match.end():]
-            if re.match(r'\s*(?:-|–|—|do\b|÷|/)\s*\d', tail):
-                continue
-            v = length_m(*match.groups())
-            if Decimal(v) > 0:
-                values.add(v)
-        if values:
-            result[parameter] = sorted(values, key=Decimal)
-    soil = set()
-    for match in re.finditer(SOIL, s, re.I):
-        parts = [ROMAN.get(x.upper(), x) for x in match.groups() if x]
-        soil.add('-'.join(parts))
+    kind = role(s)
+    if kind in ('bedding','surround'):
+        matches = list(re.finditer(THICK + LENGTH,s))
+        if not matches:
+            matches = list(re.finditer(r'\b(?:podsyp|obsyp)\w*\s*[:=]?\s*' + LENGTH,s))
+        parameter = 'bedding_thickness_m' if kind=='bedding' else (
+            'cover_above_crown_m' if re.search(r'\b(?:ponad|ponda|nad)\s+(?:wierzch\w*|koron\w*|rur\w*)',s) else 'surround_thickness_m')
+    elif kind=='excavate':
+        matches = list(re.finditer(WIDTH + LENGTH,s))
+        parameter = 'trench_width_m'
+    else:
+        matches = []
+        parameter = None
+    values=set()
+    for match in matches:
+        if re.match(RANGE_TAIL,s[match.end():]):
+            continue
+        v=length_m(*match.groups())
+        if Decimal(v)>0:
+            values.add(v)
+    if values:
+        result[parameter]=sorted(values,key=Decimal)
+    soil=set()
+    # Do not interpret e.g. pavement traffic category as soil category.
+    if re.search(r'\bgrunt\w*|\bziemi\w*|\bwykop\w*|\bzasyp\w*|\bprzewiert\w*',s):
+        for match in re.finditer(SOIL,s,re.I):
+            parts=[ROMAN.get(x.upper(),x) for x in match.groups() if x]
+            soil.add('-'.join(parts))
     if soil:
-        result['soil_category'] = sorted(soil)
+        result['soil_category']=sorted(soil)
     return result
-
-
-def roles(text):
-    s = folded(text)
-    found = set()
-    for role, pattern in (('bedding', r'\bpodsyp\w*'), ('surround', r'\bobsyp\w*'),
-                          ('excavate', r'\bwykop\w*|\bkopani\w*'), ('backfill', r'\bzasyp\w*')):
-        if re.search(pattern,s):
-            found.add(role)
-    return found
 
 
 def service(text):
@@ -88,13 +106,12 @@ def service(text):
 
 
 def diameter(text):
-    return set(re.findall(r'\b(?:dn|od)\s*[:=]?\s*(\d+)\b', folded(text)))
+    return set(re.findall(r'\b(dn|od)\s*[:=]?\s*(\d+)\b', folded(text)))
 
 
 def cohort(parameter, target, donor):
-    role = {'bedding_thickness_m':'bedding','surround_thickness_m':'surround','trench_width_m':'excavate'}[parameter]
-    # Exclude mixed roles from defaults, e.g. bedding/obsypka in one description.
-    if role not in roles(target) or roles(donor) != {role}:
+    expected = {'bedding_thickness_m':'bedding','surround_thickness_m':'surround','cover_above_crown_m':'surround','trench_width_m':'excavate'}[parameter]
+    if role(target)!=expected or role(donor)!=expected:
         return False
     if service(target) and service(donor) and service(target).isdisjoint(service(donor)):
         return False
