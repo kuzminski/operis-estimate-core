@@ -50,6 +50,7 @@ HEADS=(
     ("reducer",r"redukcj\w*|zwezk\w*"),("adapter",r"tulej\w*"),("connector",r"lacznik\w*|zlacz\w*"),
     ("compactor",r"zageszczark\w*"),("truck",r"samochod\w*"),("crane",r"zuraw\w*"),
     ("straightener",r"prosciark\w*"),("welder",r"zgrzewark\w*"),
+    ("generator",r"agregat\w*\s+pradotwor\w*|zespol\w*\s+pradotwor\w*"),
     ("cable",r"kabl\w*|przewod\w*"),("socket",r"gniazd\w*"),("insulation",r"otulin\w*"),
     ("chamber",r"studzien\w*|studni\w*"),
 )
@@ -57,7 +58,13 @@ HEADS=(
 def head(s):
     s=norm(s)
     for k,p in HEADS:
-        if re.match(r"^(?:"+p+")",s):return k
+        if re.match(r"^(?:"+p+")",s):
+            if k=="fitting":
+                # A generic ETO family can contain a concrete shape after
+                # a dash, e.g. "ksztaltki ... - trojnik".
+                shapes={name for name,pattern in HEADS if name in ("tee","elbow","reducer","coupler","stub","adapter","sleeve") and re.search(r"\b(?:"+pattern+r")",s)}
+                if len(shapes)==1:return next(iter(shapes))
+            return k
     return None
 
 @lru_cache(maxsize=200000)
@@ -79,7 +86,7 @@ def threads(s):
 
 def specification(name,candidate,context=""):
     a,b=head(name),head(candidate)
-    if a and a!=b and not (a=="fitting" and b in ("fitting","stub")):
+    if a and a!=b and not (a=="fitting" and b in ("fitting","stub","elbow","tee","reducer","adapter","coupler","sleeve")):
         return None
     d=diameter(name);cd=diameter(candidate)
     # Range membership or explicit matching diameter; no silent DN/OD conversion.
@@ -90,7 +97,7 @@ def specification(name,candidate,context=""):
     n=norm(name);c=norm(candidate)
     # Material-specific constraints for the principal commodity. A generic
     # shape or coincident dimension is not enough (e.g. masonry vs iron fitting).
-    if a in ("fitting","stub","sleeve","gate","valve","connector") and "zeliw" in n and "zeliw" not in c:
+    if a in ("fitting","stub","sleeve","gate","valve","connector","tee","elbow","reducer","adapter") and "zeliw" in n and "zeliw" not in c:
         return None
     if a=="gasket" and "gumow" in n and "gumow" not in c and "epdm" not in c:
         return None
@@ -109,6 +116,15 @@ def specification(name,candidate,context=""):
     if a=="valve":
         for tag in ("zwrotn","przelotow","kulow","antyskaz"):
             if tag in n and tag not in c:return None
+    if a in ("fitting","elbow","coupler","tee","reducer","adapter","sleeve","connector"):
+        work=norm(name+" "+context)
+        if re.search(r"elektroopor|elektromuf",work) and not re.search(r"elektroopor|elektromuf",c):
+            return None
+        if re.search(r"\b(?:pe|pehd)\b|polietylen",n) and not re.search(r"\b(?:pe|pehd)\b|pe-hd|pe100|polietylen",c):
+            return None
+        required=applications(work); actual=applications(candidate)
+        if actual&{"roof","cable","gas","drain"}-required:return None
+    if a=="welder" and "elektroopor" in n and "elektroopor" not in c:return None
     if a=="pipe":
         # Application is supplied by source position or explicit source description.
         required=applications(name+" "+context);actual=applications(candidate)
