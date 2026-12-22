@@ -102,6 +102,74 @@ class ApplyTests(unittest.TestCase):
             d['choices']['1'].update(mode='SCENARIO_ANALOGY',scope_complete=False,material_total_overrides={'6':dict(total='1',evidence='invalid')});p.write_text(json.dumps(d))
             with self.assertRaisesRegex(ValueError,'absolute material'):apply(*args)
 
+    def test_fixed_material_variant_with_explicit_totals_and_exclusions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target,_,p,decisions,root=fixture(Path(tmp))
+            source=root/'synthetic.ath'
+            raw=source.read_bytes().replace(b'[RMS ZEST 6]',b'[RMS ZEST 7]\nty=M\nna=other material\t0\nid=7\t2\njm=szt.\t020\n[RMS ZEST 6]')
+            raw=raw.replace(b'nz=2\t0\t2\nnp=1\nwa=100\nil=6',b'nz=6\t1\t6\nnp=1\nwa=100\nil=6\n[RMS 7]\nnz=5\t1\t5\nnp=1\nwa=50\nil=5')
+            raw=raw.replace(b'wa=2\nil=2',b'wa=3\nil=3')
+            source.write_bytes(raw)
+            with closing(sqlite3.connect(db)) as con, con:
+                con.execute("UPDATE donor_source SET sha256=? WHERE pair_id='valid'",(digest(raw),))
+                con.execute("UPDATE position_rms SET norm_nz='6'||char(9)||'1'||char(9)||'6' WHERE pair_id='valid' AND rms_ref='5'")
+                con.execute("UPDATE position_rms SET amount_il='3' WHERE pair_id='valid' AND rms_ref='6'")
+                # Keep the database order identical to the original source.
+                percent=con.execute("SELECT * FROM position_rms WHERE pair_id='valid' AND rms_ref='6'").fetchone()
+                con.execute("DELETE FROM position_rms WHERE pair_id='valid' AND rms_ref='6'")
+                con.execute("INSERT INTO position_rms VALUES(?,?,?,?,?,?,?,?,?,?)",('valid','10','7','M','other material\t0','7\t2','szt.\t020','5\t1\t5','1','5'))
+                con.execute("INSERT INTO position_rms VALUES(?,?,?,?,?,?,?,?,?,?)",percent)
+                links=[dict(rms_ref=ref,line=i,fields=[]) for i,ref in enumerate(('5','7','6'),1)]
+                con.execute("UPDATE ath_position_context SET rms_fields_json=? WHERE pair_id='valid'",(json.dumps(links),))
+            sha=digest(db.read_bytes())
+            p.write_text(json.dumps(packet(db,target,sha)))
+            d=json.loads(decisions.read_bytes());d['packet_sha256']=digest(p.read_bytes())
+            c=d['choices']['1']
+            decisions.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'Nonneutral'):apply(db,target,sha,p,decisions,root)
+            c.update(mode='SCENARIO_ANALOGY',scope_complete=False,material_total_overrides={'5':dict(total='1',evidence='BOQ count')})
+            decisions.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'Fixed historical'):apply(db,target,sha,p,decisions,root)
+            c['material_exclusions']={'7':'Not in the current operation'}
+            decisions.write_text(json.dumps(d))
+            data,r=apply(db,target,sha,p,decisions,root)
+            _,positions,_=inspect(data)
+            self.assertEqual(len(positions['1']['links']),2)
+            self.assertEqual(positions['1']['links'][0][1]['il'],'1,0')
+            self.assertEqual(r['trace'][0]['resources'][0]['historical_fixed_total'],'6')
+            self.assertEqual(r['trace'][0]['resources'][1]['base_refs'],['5'])
+            self.assertEqual(r['trace'][0]['excluded_materials'][0]['resource']['ref'],'7')
+
+    def test_cross_donor_material_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target,_,p,decisions,root=fixture(Path(tmp))
+            original=root/'synthetic.ath'; other=root/'other.ath'
+            raw=original.read_bytes().replace(b'na=material\t0',b'na=other variant\t0').replace(b'id=1\t2',b'id=8\t2')
+            other.write_bytes(raw)
+            with closing(sqlite3.connect(db)) as con,con:
+                con.execute("INSERT INTO donor_source VALUES(?,?,?)",('replacement',digest(raw),'ATH_ONLY_CANDIDATE'))
+                con.execute("INSERT INTO positions SELECT 'replacement',position_id,publisher,catalog_type,catalog_no,position_no,description,unit_raw,basis_extra,basis_flag,quantity FROM positions WHERE pair_id='valid'")
+                con.execute("INSERT INTO position_rms SELECT 'replacement',position_id,rms_ref,type,resource_name,resource_id,resource_unit,norm_nz,np,amount_il FROM position_rms WHERE pair_id='valid'")
+                con.execute("UPDATE position_rms SET resource_name=?,resource_id=? WHERE pair_id='replacement' AND rms_ref='5'",('other variant\t0','8\t2'))
+                con.execute("INSERT INTO ath_position_context SELECT 'replacement',position_id,source_line,position_modifiers_json,rms_fields_json FROM ath_position_context WHERE pair_id='valid'")
+            sha=digest(db.read_bytes()); p.write_text(json.dumps(packet(db,target,sha)))
+            d=json.loads(decisions.read_bytes()); d['packet_sha256']=digest(p.read_bytes())
+            c=d['choices']['1'];c.update(mode='SCENARIO_ANALOGY',scope_complete=False,material_replacements={
+                '5':dict(pair_id='replacement',donor_position='10',rms_ref='5',evidence='different verified variant')})
+            decisions.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'explicit new material total'):apply(db,target,sha,p,decisions,root)
+            c['material_total_overrides']={'5':dict(total='2',evidence='BOQ')}
+            decisions.write_text(json.dumps(d))
+            data,r=apply(db,target,sha,p,decisions,root)
+            masters,positions,_=inspect(data);link=positions['1']['links'][0]
+            self.assertEqual(masters[link[0]]['na'],'other variant\t0\t')
+            self.assertEqual(link[1]['il'],'2')
+            self.assertEqual(r['trace'][0]['resources'][0]['material_replacement']['source_sha256'],digest(raw))
+            self.assertEqual(r['trace'][0]['resources'][0]['original_material_identity']['name'],'material\t0')
+            c['material_replacements']['5']['rms_ref']='6'
+            decisions.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'physical material'):apply(db,target,sha,p,decisions,root)
+
     def test_tampered_packet(self):
         with tempfile.TemporaryDirectory() as tmp:
             args=fixture(Path(tmp)); p=args[3]; d=json.loads(p.read_bytes());d['qualified_norms']=1;p.write_text(json.dumps(d))
