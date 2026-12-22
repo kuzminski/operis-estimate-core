@@ -99,3 +99,18 @@ priced ATH are not qualified by synthetic CI.
   UI behavior or original norm validity.
 
 Keep original/reference ATH, diagnostic index and all case data outside Git.
+
+
+## Owner UI acceptance — priced neutral RMS probe, 2026-12-22
+
+Owner opened the single-position PROBA_PRICED_NATIVE_KNR_0236.ath in Norma
+STANDARD and supplied a screenshot. The actual KNR basis, measured quantity,
+both restored unit norms, both scenario rates, and direct net total match the
+trial report. This establishes native opening and displayed arithmetic for one
+absolute, neutral-RMS position with no markups. It does NOT establish editing
+the catalog basis, native restore after edits, percentage material behavior,
+multi-position compatibility, or save/reopen. The screenshot is kept outside
+Git. Next owner check: change quantity, verify automatic recalculation, save
+a separate ATH and return it for identity/RMS/price read-back; then open the
+ten-position sparse catalog probe and restore RMS. Do not mark the complete
+Białęgi job or production writer as accepted on this evidence alone.
