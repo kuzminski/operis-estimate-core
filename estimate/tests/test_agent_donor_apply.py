@@ -1,0 +1,67 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from estimate.agent_donor_apply import apply, inspect, digest
+from estimate.agent_donor_v2 import packet
+from estimate.tests.test_agent_donor_v2 import fixture as db_fixture
+from estimate.tests.test_agent_donor_legacy import fixture as legacy_fixture
+
+
+def fixture(root):
+    db,target=db_fixture(root)
+    source,o=legacy_fixture(root)
+    source.write_bytes(source.read_bytes().replace(b'na=material\n',b'na=material\t0\n').replace(b'id=1\n',b'id=1\t2\n').replace(b'na=auxiliary\n',b'na=auxiliary\t0\n').replace(b'id=2\n',b'id=2\t1\n'))
+    o['source_sha256']=digest(source.read_bytes())
+    o['rms'][0].update(resource_name='material\t0',resource_id='1\t2')
+    o['rms'][1].update(resource_name='auxiliary\t0',resource_id='2\t1')
+    with sqlite3.connect(db) as con:
+        con.execute('UPDATE donor_source SET sha256=? WHERE pair_id=?',(o['source_sha256'],'valid'))
+        con.execute('UPDATE positions SET publisher=?,description=? WHERE pair_id=?',('Edition','install','valid'))
+        con.execute('DELETE FROM position_rms WHERE pair_id=?',('valid',))
+        for r in o['rms']:
+            con.execute('INSERT INTO position_rms VALUES(?,?,?,?,?,?,?,?,?,?)',('valid','10',*[r[k] for k in ('rms_ref','type','resource_name','resource_id','resource_unit','norm_nz','np','amount_il')]))
+        links=[dict(rms_ref=r['rms_ref'],line=12+i,fields=[]) for i,r in enumerate(o['rms'])]
+        con.execute('UPDATE ath_position_context SET rms_fields_json=? WHERE pair_id=?',(json.dumps(links),'valid'))
+    target.write_bytes(b'[KOSZTORYS ATHENASOFT]\r\nwf=5\r\nnan=Trial\r\n\r\n[POZYCJA]\r\nid=1\r\npd=Edition\tKNR\t1 0001-01\t1\t0001-01\t\t1\r\nna=install\r\njm=szt.\t020\r\nob=2\t2\t\t1\r\n\r\n[PRZEDMIAR]\r\nwo=2\t1\t2\r\n\r\n')
+    sha=digest(db.read_bytes()); p=root/'packet.json'; p.write_text(json.dumps(packet(db,target,sha)))
+    choice=dict(pair_id='valid',donor_position='10',mode='EXACT_OBSERVATION',reason='same fixture',scope_evidence='synthetic',review_note='review needed',scope_complete=True,variant_reviewed=True)
+    decisions=root/'decisions.json'; decisions.write_text(json.dumps(dict(packet_sha256=digest(p.read_bytes()),target_sha256=digest(target.read_bytes()),choices={'1':choice})))
+    return db,target,sha,p,decisions,root
+
+
+class ApplyTests(unittest.TestCase):
+    def test_quantity_and_percent_topology(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args=fixture(Path(tmp)); data,r=apply(*args); masters,positions,_=inspect(data)
+            self.assertEqual(r['new_rms_positions'],1)
+            self.assertIsNone(r['project_total'])
+            self.assertEqual(positions['1']['fields'].get('pd5'),None)
+            links=positions['1']['links']; self.assertEqual(links[0][1]['il'],'4')
+            self.assertEqual(links[0][1]['np'],'1\t0\t'+links[1][1]['id'])
+            self.assertEqual(links[1][1]['il'],'0')
+            self.assertEqual(masters[links[0][0]]['ce'].split('\t')[0],'0')
+
+    def test_tampered_packet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args=fixture(Path(tmp)); p=args[3]; d=json.loads(p.read_bytes());d['qualified_norms']=1;p.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'fresh database'):apply(*args)
+
+    def test_incomplete_exact_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args=fixture(Path(tmp)); p=args[4];d=json.loads(p.read_bytes());d['choices']['1']['scope_complete']=False;p.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'complete declared scope'):apply(*args)
+
+    def test_priced_target_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args=fixture(Path(tmp));p=args[1];p.write_bytes(p.read_bytes().replace(b'wf=5',b'wf=5\r\nwk=5'))
+            with self.assertRaisesRegex(ValueError,'Priced'):apply(*args)
+
+    def test_original_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args=fixture(Path(tmp));(Path(tmp)/'synthetic.ath').unlink()
+            with self.assertRaisesRegex(ValueError,'Original donor'):apply(*args)
+
+if __name__=='__main__':unittest.main()
