@@ -33,7 +33,27 @@ class FullNativePricingTests(unittest.TestCase):
         self.assertEqual(r["z"],[D("18.62"),D(0),D(0)])
         self.assertEqual(r["net"],D("218.38"))
         out=Path(self.tmp.name)/"out.ath";out.write_bytes(data)
-        self.assertEqual(native_observations(out)["positions"],native_observations(self.path)["positions"])
+        actual=native_observations(out)["positions"]
+        expected=native_observations(self.path)["positions"]
+        for pa,pe in zip(actual,expected):
+            for la,le in zip(pa["links"],pe["links"]):
+                if la["resource"]["ty"]=="M\t1":
+                    self.assertEqual(D(la["il"].replace(",",".")),D("0.3"))
+                    self.assertEqual([D(x.replace(",",".")) for x in la["ij"].split("\t")],[D("0.15"),D("0.3")])
+                    # Only monetary-equivalent amounts may differ; original
+                    # percent norm, link identity and topology must survive.
+                    la["il"]=le["il"];la["ij"]=le["ij"]
+        self.assertEqual(actual,expected)
+        raw=data.decode("cp1250")
+        self.assertIn("kz=10\tgrupa1\t1",raw)
+        self.assertEqual(raw.count("\nkz5="),2)
+        self.assertIn("kz5=0\t4\t10\t\t0\t1\t1\t4\t0\t2\tgrupa1\t1\t4\t",raw)
+        group=[line.split("=")[1].split("\t") for line in raw.splitlines() if line.startswith("kz5=")]
+        self.assertTrue(any(D(g[7].replace(",","."))==D("0.6") and D(g[12].replace(",","."))==D("0.06") for g in group))
+        self.assertIn("kz=4,06\t10%",raw)
+        direct,_=render(self.path,self.book,"TEST")
+        self.assertNotIn(b"kz5=",direct)
+        self.assertNotIn(b"grupa1",direct)
         topology=percent_audit(out)
         self.assertTrue(topology["topology_complete"])
         self.assertEqual(topology["nonzero_calibration_rows"],2)
