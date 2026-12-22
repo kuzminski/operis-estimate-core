@@ -52,6 +52,7 @@ class ApplyTests(unittest.TestCase):
             # donor still ranks first because the second has another edition.
             with closing(sqlite3.connect(db)) as con, con:
                 con.execute("UPDATE donor_source SET sha256=? WHERE pair_id='duplicate1'", ('d'*64,))
+                con.execute("UPDATE donor_source SET status='REVIEW_DUPLICATE_ATH' WHERE pair_id='duplicate2'")
             sha=digest(db.read_bytes())
             d=json.loads(decisions.read_bytes())
             query={'1':dict(terms=['install'],reason='synthetic targeted query')}
