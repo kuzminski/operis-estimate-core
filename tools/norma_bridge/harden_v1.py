@@ -40,6 +40,50 @@ if (!$DryRun -and (Get-Process -Name "norma4","NormaSTD2","NormaExpert" -ErrorAc
     # Never forcibly terminate even a dedicated process. A stalled modal
     # dialog requires manual review; the next iteration refuses to attach.
     replace('''                Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue''','''                Write-Log "Dedicated Norma did not close. Manual intervention required."''')
+    replace('''    public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);''','''    public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();''')
+    replace('''$roots = @($Dialog, [System.Windows.Automation.AutomationElement]::RootElement)''','''$roots = @($Dialog)''')
+    # UIA-only dialog actions; do not type filenames into an arbitrary window.
+    for block in ('''    # Fallback for Polish common dialog: Alt+T => "Zapisz jako typ:"
+    try {
+        [System.Windows.Forms.SendKeys]::SendWait("%t")
+        Start-Sleep -Milliseconds 150
+        [System.Windows.Forms.SendKeys]::SendWait("ATHENASOFT")
+        Start-Sleep -Milliseconds 100
+        [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+        return $true
+    } catch {
+        return $false
+    }''','''    # Fallback: Polish common dialog "Nazwa pliku:"
+    try {
+        [System.Windows.Forms.SendKeys]::SendWait("%n")
+        Start-Sleep -Milliseconds 150
+        [System.Windows.Forms.SendKeys]::SendWait("^a")
+        [System.Windows.Forms.SendKeys]::SendWait($OutputFile)
+        return $true
+    } catch {
+        return $false
+    }''','''    try {
+        [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+        return $true
+    } catch {
+        return $false
+    }'''):
+        replace(block,'    return $false')
+    replace('''        [System.Windows.Forms.SendKeys]::SendWait("^+s")''','''        if ([Win32KstAth]::GetForegroundWindow() -ne $proc.MainWindowHandle) {
+            throw "Dedicated Norma is not the active window."
+        }
+        [System.Windows.Forms.SendKeys]::SendWait("^+s")''')
+    # The menu shortcut fallback is ambiguous. Fail the pilot instead.
+    replace('''        if (!$dlg) {
+            # Menu fallback: Alt+F then 'A' often maps to "Zapisz jako".
+            $null = Activate-Window -Handle $proc.MainWindowHandle
+            [System.Windows.Forms.SendKeys]::SendWait("%f")
+            Start-Sleep -Milliseconds 150
+            [System.Windows.Forms.SendKeys]::SendWait("a")
+            $dlg = Wait-SaveDialog -ProcessId $proc.Id
+        }''','''        # No global menu fallback. Review an unsupported dialog manually.''')
     return s.replace('\n','\r\n').encode('utf-8-sig')
 
 
