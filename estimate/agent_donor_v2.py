@@ -154,9 +154,9 @@ def packet(db, target, expected_sha, limit=8, queries=None):
                     missing_with_exact_basis=sum(bool(t['exact_basis_count']) for t in missing),
                     missing_with_exact_identity=sum(bool(t['exact_identity_count']) for t in missing),
                     missing_with_any_candidate=sum(bool(t['candidates']) for t in missing)),
-                qualified_norms=0, rows=rows)
+                qualified_norms=0, rows=rows, candidate_limit=limit)
     if queries is not None:
-        result.update(queries=queries,candidate_limit=limit)
+        result['queries'] = queries
     return result
 
 

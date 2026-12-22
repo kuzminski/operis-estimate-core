@@ -34,6 +34,8 @@ An agent must inspect the variant and actual source, then create a separate priv
 
     python -m estimate.agent_donor_apply --db PRIVATE_DONORS.sqlite --target DRAFT.ath --sha256 EXPECTED_SHA --packet PRIVATE_PACKET.json --decisions PRIVATE_CHOICES.json --source-dir PRIVATE_ATH_DIR --output PROBA_DONOR_DRAFT.ath --report PRIVATE_REPORT.json
 
+Retrieval always records `candidate_limit` (1–50), including when no targeted queries are supplied. Application replays the exact recorded limit. Older packets without this field retain the historical fallback; regenerate old non-default packets if replay fails, then rebind decisions to the new packet hash.
+
 The new module independently regenerates the retrieval packet, checks hashes, reopens the original donor, keeps all source positions and existing RMS, recomputes quantities with Decimal, remaps local percentage links and gives new resource masters collision-free IDs. No native catalogue-restoration flag is assigned. Only flat unpriced wf=5 drafts and supported neutral wf=4 source patterns are accepted; hierarchical or priced inputs fail closed.
 
 SCENARIO_ANALOGY supports explicitly documented joint-unit alias złącz./000 to zlacze/171 (factor "1", evidence mandatory; no general unit conversion). For physical materials, material_total_overrides keyed by donor RMS ref supplies total and evidence; all physical material totals are required with this alias to avoid counting fittings twice. The original unit norm is recorded. Labor and equipment norms stay observed scenarios. Percentage bases are retained, prices remain absent. The output must be reviewed together with the report; a position with RMS is not necessarily complete or correctly costed. Never report a project total from this draft.

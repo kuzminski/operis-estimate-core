@@ -45,6 +45,46 @@ class ApplyTests(unittest.TestCase):
             self.assertEqual(links[1][1]['il'],'0')
             self.assertEqual(masters[links[0][0]]['ce'].split('\t')[0],'0')
 
+    def test_candidate_limit_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target,_,p,decisions,root=fixture(Path(tmp))
+            # Make a second, distinct source eligible; the valid exact-identity
+            # donor still ranks first because the second has another edition.
+            with closing(sqlite3.connect(db)) as con, con:
+                con.execute("UPDATE donor_source SET sha256=? WHERE pair_id='duplicate1'", ('d'*64,))
+            sha=digest(db.read_bytes())
+            d=json.loads(decisions.read_bytes())
+            query={'1':dict(terms=['install'],reason='synthetic targeted query')}
+            for queries in (None, {}, query):
+                for limit in (1, 2, 8, 50):
+                    with self.subTest(limit=limit, queries=queries):
+                        saved=packet(db,target,sha,limit,queries)
+                        self.assertEqual(saved['candidate_limit'],limit)
+                        self.assertEqual(saved['rows'][0]['exact_basis_count'],2)
+                        self.assertEqual(len(saved['rows'][0]['candidates']),min(limit,2))
+                        self.assertEqual(saved['rows'][0]['candidates'][0]['observation']['pair_id'],'valid')
+                        if queries is None:
+                            self.assertNotIn('queries',saved)
+                        else:
+                            self.assertEqual(saved['queries'],queries)
+                        p.write_text(json.dumps(saved))
+                        d['packet_sha256']=digest(p.read_bytes())
+                        decisions.write_text(json.dumps(d))
+                        _,report=apply(db,target,sha,p,decisions,root)
+                        self.assertEqual(report['new_rms_positions'],1)
+
+    def test_legacy_packet_without_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target,sha,p,decisions,root=fixture(Path(tmp))
+            saved=json.loads(p.read_bytes())
+            del saved['candidate_limit']
+            p.write_text(json.dumps(saved))
+            d=json.loads(decisions.read_bytes())
+            d['packet_sha256']=digest(p.read_bytes())
+            decisions.write_text(json.dumps(d))
+            _,report=apply(db,target,sha,p,decisions,root)
+            self.assertEqual(report['new_rms_positions'],1)
+
     def test_scenario_material_total_and_provenance(self):
         with tempfile.TemporaryDirectory() as tmp:
             args=fixture(Path(tmp)); p=args[4]; d=json.loads(p.read_bytes())

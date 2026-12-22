@@ -103,10 +103,16 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
         raw_packet=Path(packet_path).read_bytes(); saved=json.loads(raw_packet)
         require(saved['target_sha256']==digest(data),'Target digest mismatch')
         # Recompute the candidate packet rather than trusting edited candidate metadata.
-        limit=saved.get('candidate_limit', max(len(row['candidates']) for row in saved['rows']))
-        # Older packet schema omits limit; callers use the original default of 8.
-        if 'candidate_limit' not in saved: limit=max(8,limit)
-        require(packet(db,target,expected_sha,limit,saved.get('queries'))==saved,'Candidate packet does not match fresh database/target')
+        legacy_limit = 'candidate_limit' not in saved
+        if legacy_limit:
+            # Preserve the historical fallback for packets generated before limit tracking.
+            limit = max(8, max(len(row['candidates']) for row in saved['rows']))
+        else:
+            limit = saved['candidate_limit']
+        fresh = packet(db,target,expected_sha,limit,saved.get('queries'))
+        if legacy_limit:
+            del fresh['candidate_limit']
+        require(fresh==saved,'Candidate packet does not match fresh database/target')
         choices=json.loads(Path(decisions_path).read_bytes())
         require(choices['packet_sha256']==digest(raw_packet),'Decision packet digest mismatch')
         require(choices['target_sha256']==digest(data),'Decision target digest mismatch')
