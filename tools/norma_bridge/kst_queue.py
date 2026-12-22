@@ -37,7 +37,7 @@ def write(path,obj):
 def inventory(root):
     root=private(root)
     if not root.is_dir():raise ValueError('Expected source directory')
-    rows=defaultdict(list)
+    rows=defaultdict(list); rejected=[]
     for p in sorted(root.rglob('*')):
         if not p.is_file() or not p.name.lower().endswith(('.kst','.kst.bin')):
             continue
@@ -46,11 +46,12 @@ def inventory(root):
         with p.open('rb') as f:header=f.read(32)
         match=re.match(rb'NORMA-KST(\d{6})',header)
         if not match:
+            rejected.append(dict(path=p.relative_to(root).as_posix(),reason='UNKNOWN_KST_HEADER'))
             continue
         rows[sha(p)].append(dict(path=p.relative_to(root).as_posix(),bytes=p.stat().st_size,
             version=match[1].decode('ascii'),protected_marker=b'Szyfr' in header))
     return dict(schema='operis.kst-inventory.v1',root=str(root),unique=len(rows),
-                original_files=sum(map(len,rows.values())),items=dict(sorted(rows.items())))
+                original_files=sum(map(len,rows.values())),rejected=rejected,items=dict(sorted(rows.items())))
 
 
 def prepare(root,job,limit=5,exclude=()):
@@ -70,7 +71,7 @@ def prepare(root,job,limit=5,exclude=()):
             shutil.copyfile(source,dest)
             if sha(dest)!=key or sha(source)!=key:raise ValueError('KST changed during staging')
         queue=dict(schema='operis.kst-queue.v1',source_root=str(root),
-            inventory_unique=inv['unique'],inventory_files=inv['original_files'],
+            inventory_unique=inv['unique'],inventory_files=inv['original_files'],inventory_rejected=inv['rejected'],
             items=[dict(kst_sha256=k,aliases=v,staged=k+'.kst',expected=k+'.ath') for k,v in chosen],
             native_conversion_performed=False)
         write(job/'queue.json',queue)
