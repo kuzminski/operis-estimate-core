@@ -196,11 +196,11 @@ def native_evidence(probe, restored):
         return {},None
     ph,rh=core.digest(probe),core.digest(restored)
     a,_=native_rows(probe); b,masters=native_rows(restored)
-    from collections import Counter
+    from collections import Counter, defaultdict
     ak=Counter(x["key"] for x in a); bk=Counter(x["key"] for x in b)
     ai=Counter(x["id"] for x in a); bi=Counter(x["id"] for x in b)
     prior={x["id"]:x for x in a}
-    evidence={}
+    matched=defaultdict(list)
     for x in b:
         k=x["key"]; p=x["pd5"]; ident=x["id"]; old=prior.get(ident)
         if not old or not ident or ai[ident]!=1 or bi[ident]!=1:
@@ -210,9 +210,10 @@ def native_evidence(probe, restored):
         except ValueError:
             continue
         if (old["key"]==k and old["description"] and old["description"]==x["description"]
-            and same_qty and ak[k]==bk[k]==1 and len(p)>=3 and p[1]=="KATSRC_KATAL"
+            and same_qty and ak[k]==bk[k] and len(p)>=3 and p[1]=="KATSRC_KATAL"
             and core.norm(p[2])==k[0] and x["links"] and all(z in masters for z in x["links"])):
-            evidence[k]=ident
+            matched[k].append(ident)
+    evidence={k:sorted(ids)[0] for k,ids in matched.items() if len(ids)==ak[k]==bk[k]}
     if ph!=core.digest(probe) or rh!=core.digest(restored):
         raise ValueError("Native reference changed")
     return evidence,dict(probe_sha256=ph,restored_sha256=rh,matched_bases=len(evidence),
