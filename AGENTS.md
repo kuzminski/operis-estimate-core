@@ -54,7 +54,13 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    technical scenario. Do not assert historical prices are today's prices.
    Missing or conflicting resource prices require an exception or a
    documented supplier quote, not an implicit zero or fabricated price.
-5. Resume via native_job_resume and price via native_full_pricing; use the
+5. After apply-donors, run price-packet and resolve-prices against the active
+   donor ATH, then use its scope.template.json and deliver. Record complete
+   scenario scope only after review; explicit completion reason is required
+   for an earlier incomplete donor. Scenario totals belong in JSON/CSV,
+   not a claimed native catalogue total. Keep the full unpriced ATH intact.
+   See docs/AGENT_SCENARIO_PRICING.md. For native jobs without a donor stage,
+   resume via native_job_resume and price via native_full_pricing; use the
    explicit native Kz group for the tested single-group contract. Read back
    every output ATH and compare identities, source scope, RMS and amounts.
    Native UI acceptance remains separate; report the tested version and
