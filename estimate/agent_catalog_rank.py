@@ -74,6 +74,11 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
         prefixes=['"'+(w[:5] if w.isalpha() and len(w)>6 else w)+'"'+('*' if w.isalpha() and len(w)>6 else '') for w in words[:40]]
         queries=list(dict.fromkeys([" AND ".join(prefixes)," OR ".join(terms)," OR ".join(prefixes)]))
         found={}
+        hint=core.norm(row.get("search_code"))
+        if hint:
+            for candidate in db.execute("SELECT * FROM entries WHERE code_key=? AND unit_key IN ("+
+                                        placeholders+") ORDER BY id",(hint,*keys)):
+                found[candidate["id"]]=candidate
         for fts in queries:
             result=db.execute("SELECT e.* FROM search JOIN entries e ON e.id=search.id "
                 "WHERE search MATCH ? AND e.unit_key IN ("+placeholders+") ORDER BY bm25(search),e.id LIMIT 400",(fts,*keys)).fetchall()
@@ -87,10 +92,11 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
         a=assess(db,original,row,evidence)
         a["rank_score"]=lexical_score(row["description"],c["description"])
         a["exact_description"]=core.norm(row["description"])==core.norm(c["description"])
+        a["search_hint_match"]=bool(row.get("search_code") and core.norm(row["search_code"])==core.norm(c["code"]))
         ranked.append(a)
     def order(a):
         conflict=any(a.get(k) for k in ("dimension_conflict","material_conflict","action_conflict","cable_conflict"))
-        return (conflict,not a["exact_description"],-a["rank_score"],a["code"],a["edition"],a["id"])
+        return (conflict,not a["exact_description"],not a["search_hint_match"],-a["rank_score"],a["code"],a["edition"],a["id"])
     return sorted(ranked,key=order)[:limit]
 
 
