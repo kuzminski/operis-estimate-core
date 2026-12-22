@@ -26,7 +26,7 @@ def text(value):
 
 def transform(source, operations):
     """Emit derived rows; source quantity is never overwritten.
-    Supported roles: identity, joints, trench_excavation, trench_bedding,
+    Supported roles: identity, piece_set, joints, trench_excavation, trench_bedding,
     trench_backfill, trench_compaction, trench_bedding_length, length,
     catalog_scale. Explicit assumptions required for nonidentity rows.
     """
@@ -46,14 +46,25 @@ def transform(source, operations):
         if not isinstance(assumptions,list):
             raise ValueError("Assumptions must be a list")
         assumptions=[text(a) for a in assumptions]
+        if role=="joints" and not any("RMS" in a.upper() for a in assumptions):
+            raise ValueError("Joint transformation requires a documented RMS/material reconciliation assumption")
         if role!="identity" and not assumptions:
             raise ValueError("Explicit assumptions required for "+role)
         inputs=op.get("inputs",{})
         if not isinstance(inputs,dict):
             raise ValueError("Inputs must be an object")
+        if "basis_code" in op or "basis_edition" in op:
+            raise ValueError("Use search_code for inferred catalog hints; never forge a source basis")
         expected=set()
         if role=="identity":
             q=original; u=source["unit"]; formula="source_quantity"
+        elif role=="piece_set":
+            # 1:1 only when the agent explicitly documents the assembly
+            # corresponding to a single piece; never a spelling alias.
+            u=text(op["target_unit"])
+            if {source_unit,unit(u)}!={"szt","kpl"} or original!=original.to_integral_value():
+                raise ValueError("Piece/set conversion needs an explicit whole-item mapping")
+            q=original;formula="source_quantity * 1 (declared complete assembly)"
         elif role=="joints":
             if source_unit not in ("szt","kpl"):
                 raise ValueError("Joint conversion requires piece/set source")
@@ -105,9 +116,11 @@ def transform(source, operations):
             raise ValueError("Target unit does not match formula")
         out.append(dict(locator=source_id+"/"+role,position=source.get("position",""),
             description=desc,unit=u,quantity=format(q,"f"),
-            basis_code=op.get("basis_code",""),basis_edition=op.get("basis_edition",""),
+            basis_code=source.get("basis_code","") if role=="identity" else "",
+            basis_edition=source.get("basis_edition","") if role=="identity" else "",
+            search_code=op.get("search_code",""),
             measurement=dict(source_locator=source_id,source_description=source["description"],
-                source_unit=source["unit"],source_quantity=source["quantity"],role=role,
+                source_unit=source["unit"],source_quantity=source["quantity"],source_basis=source.get("basis_code",""),role=role,
                 formula=formula,inputs=inputs,assumptions=assumptions)))
     if "identity" in seen and len(seen)!=1:
         raise ValueError("Identity cannot overlap decomposed operations")
@@ -122,6 +135,8 @@ def expand_ledger(source_ledger):
     Existing ledger page accounting remains intact; original and derived row
     counts are separate. No input rows may disappear.
     """
+    if "measurement_schema" in source_ledger:
+        raise ValueError("Supply original source ledger only")
     pages=[]
     for page in source_ledger["pages"]:
         rows=page["rows"]
@@ -131,9 +146,11 @@ def expand_ledger(source_ledger):
             raise ValueError("Duplicate source locator")
         derived=[]
         for row in rows:
-            derived.extend(transform(row,row.get("operations") or [dict(
-                role="identity",description=row["description"],basis_code=row.get("basis_code",""),
-                basis_edition=row.get("basis_edition",""))]))
+            if "measurement" in row:
+                raise ValueError("Supply original source rows, not a pre-expanded ledger")
+            ops=row["operations"] if "operations" in row else [dict(
+                role="identity",description=row["description"],search_code=row.get("search_code",""))]
+            derived.extend(transform(row,ops))
         if len({r["locator"] for r in derived})!=len(derived):
             raise ValueError("Duplicate derived locator")
         pages.append(dict(page,rows=derived,source_expected_rows=len(rows),expected_rows=len(derived)))
