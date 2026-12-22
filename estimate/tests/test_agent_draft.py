@@ -234,3 +234,17 @@ class AgentDraftTests(unittest.TestCase):
         self.assertIsNone(unit_for(self.db,dict(row,unit="szt.")))
         self.db.execute("INSERT INTO native_units VALUES ('zlacza','zlacza','999')")
         self.assertIsNone(unit_for(self.db,row))
+
+
+    def test_repeated_native_restore_reference_requires_all_occurrences(self):
+        with tempfile.TemporaryDirectory() as root:
+            a=Path(root)/"probe.ath"; b=Path(root)/"restored.ath"
+            header="[KOSZTORYS ATHENASOFT]\r\n"
+            pos="[POZYCJA]\r\nid=1\r\npd=TEST\tKNR\t9-99 9999-02\t9-99\t9999-02\t\t1\r\njm=m\t040\r\nna=rura PE DN 90\r\nob=2\t2\t\t1\r\n"
+            pos2=pos.replace("id=1","id=2")
+            link="pd5=TEST\tKATSRC_KATAL\tKNR 9-99 9999-02\t\r\n[RMS 5]\r\n"
+            a.write_bytes((header+pos+pos2).encode("cp1250"))
+            b.write_bytes((header+"[RMS ZEST 5]\r\n"+pos+link+pos2+link).encode("cp1250"))
+            self.assertEqual(native_evidence(a,b)[1]["matched_bases"],1)
+            b.write_bytes((header+"[RMS ZEST 5]\r\n"+pos+link+pos2).encode("cp1250"))
+            self.assertEqual(native_evidence(a,b)[1]["matched_bases"],0)
