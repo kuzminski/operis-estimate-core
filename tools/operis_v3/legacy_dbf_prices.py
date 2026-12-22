@@ -88,6 +88,23 @@ def specification(name,candidate,context=""):
     th=threads(name);ct=threads(candidate)
     if a=="bolt" and th and not th<=ct:return None
     n=norm(name);c=norm(candidate)
+    # Material-specific constraints for the principal commodity. A generic
+    # shape or coincident dimension is not enough (e.g. masonry vs iron fitting).
+    if a in ("fitting","stub","sleeve","gate","valve","connector") and "zeliw" in n and "zeliw" not in c:
+        return None
+    if a=="gasket" and "gumow" in n and "gumow" not in c and "epdm" not in c:
+        return None
+    if a=="foil" and "alumini" in n and "alumini" not in c:
+        return None
+    if a in ("housing","box") and "zasuw" in n and "zasuw" not in c:
+        return None
+    if a in ("connector","valve") and "ocynk" in n and "ocynk" not in c:
+        return None
+    if a in ("valve","connector","gate","gasket","sleeve","fitting","stub") and not d:
+        # Some native names end in a bare nominal size rather than fi/DN.
+        bare=re.search(r"(\d+(?:[.,]\d+)?)\s*mm\s*$",n)
+        if bare and cd and D(bare[1].replace(",",".")) not in cd:
+            return None
     if a=="straightener" and "rur" in n and "pret" in c and "rur" not in c:return None
     if a=="valve":
         for tag in ("zwrotn","przelotow","kulow","antyskaz"):
