@@ -11,7 +11,10 @@ independent. Uncertain positions do not abort the whole job. A draft choice
 is not an engineering or native acceptance.
 
 Use Python 3.12+ from the repository root, and install the normal
-requirements in a local virtual environment. No server, database service,
+headless requirements-agent.txt in a local virtual environment.
+Windows: run scripts/setup_agent.ps1 from the repository root (or create a
+venv manually and install requirements-agent.txt). No administrator needed.
+On Linux: python -m venv .venv-agent; activate it; pip install -r requirements-agent.txt. No server, database service,
 API key, GPU or provider SDK is needed for the lexical baseline. The
 calling agent must have shell/file access and access to the private inputs;
 this CLI is not a self-running LLM. Optional local dense and reranker models

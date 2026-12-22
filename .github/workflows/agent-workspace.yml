@@ -1,0 +1,52 @@
+name: Agent workspace end-to-end
+on:
+  pull_request:
+    paths:
+      - 'estimate/agent*.py'
+      - 'estimate/engineering_semantics.py'
+      - 'estimate/tests/test_agent_workspace.py'
+      - 'tools/operis_v3/*.py'
+      - 'requirements-agent.txt'
+      - '.github/workflows/agent-workspace.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  workspace:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-agent.txt
+      - run: python -m unittest -v estimate.tests.test_agent_workspace
+  source-only:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-workspace-source
+          path: |
+            estimate/__init__.py
+            estimate/domain.py
+            estimate/parsers.py
+            estimate/agent_*.py
+            estimate/engineering_semantics.py
+            estimate/tests/test_agent_workspace.py
+            tools/operis_v3/*.py
+            docs/AGENT_WORKSPACE.md
+            docs/AGENT_WORKBENCH.md
+            docs/AGENT_HYBRID_CATALOG.md
+            docs/AGENT_AUTONOMY.md
+            docs/AGENT_PDF_DRAFT.md
+            AGENTS.md
+            requirements-agent.txt
+            scripts/setup_agent.ps1
+          if-no-files-found: error
+          retention-days: 7

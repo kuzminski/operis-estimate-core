@@ -146,6 +146,9 @@ def deliver(draft,draft_report,restored,library,scope,profile,out):
             k=str(r["ath_position"]); row=rows.get(k,{})
             issues=[t.get("task","")+": "+str(t.get("reason","")) for t in result["tasks"] if str(t.get("position_id",""))==k]
             w.writerow([k,r.get("locator",""),r["description"],"PRICED_TRIAL" if k in ids else "REVIEW", " | ".join(issues+row.get("issues",[]))])
+        for t in result["tasks"]:
+            if "position_id" not in t:
+                w.writerow(["",t.get("source_key",t.get("resource_ref","")),"",t["task"],json.dumps(t,ensure_ascii=False)])
     write(out/"delivery.json",dict(state=state,priced_positions=priced_positions,total_positions=total_positions,
         net=net,partial_net=partial_net,priced_ath=output.name if output else None,full_handoff=original.name,
         tasks=result["tasks"],task_counts=result["task_counts"],valuation_date=profile["valuation_date"],

@@ -62,7 +62,7 @@ def copy_input(path, dest):
 
 def native_tool(script, *args):
     # No shell interpolation, no network, no package install in a job.
-    subprocess.run([sys.executable, str(TOOLS / script), *map(str, args)], cwd=REPO, check=True)
+    subprocess.run([sys.executable, str(TOOLS / script), *map(str, args)], cwd=REPO, check=True, stdout=sys.stderr)
 
 
 def state_file(job):
@@ -192,7 +192,7 @@ def revision(job, stage):
         seq = s["sequence"] + 1
         final = job / "runs" / ("%04d-%s" % (seq, stage))
         if final.exists():
-            raise FileExistsError(final)
+            raise FileExistsError("Orphan revision from interrupted commit; inspect before recovery: " + str(final))
         temp = Path(tempfile.mkdtemp(prefix=".stage-", dir=job / "runs"))
         try:
             yield s, temp
