@@ -12,6 +12,8 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    capable of reading structured candidates and writing decisions, use the
    hybrid packet -> agent choices -> scope compiler -> batch exporter route
    in docs/AGENT_HYBRID_CATALOG.md. Prefer this over iterating legacy regexes.
+   Use docs/AGENT_WORKBENCH.md for compact review, targeted agent searches,
+   decision shards and one-command provisional ATH export.
    Optional local embedding/reranker weights improve candidate retrieval only
    when actually available; report their absence explicitly. The legacy
    agent_catalog_batch --auto --allow-native-probe path remains a diagnostic

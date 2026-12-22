@@ -239,8 +239,16 @@ def compile_plan(packet, decisions, allow_native_probe=False):
         if len(hits) != 1:
             raise ValueError("Choice absent/ambiguous in retrieved shortlist: " + k)
         c = hits[0]
-        if any(c.get(flag) for flag in CONFLICTS) or c.get("needs_dimension_confirmation"):
-            raise ValueError("Conflicting or dimension-unconfirmed candidate: " + k)
+        if any(c.get(flag) for flag in CONFLICTS):
+            raise ValueError("Conflicting candidate: " + k)
+        # Native variant selection is a provisional decision, not a proven
+        # dimension. A bot can document the catalogue criterion for a trial.
+        dimension_evidence = None
+        if c.get("needs_dimension_confirmation"):
+            if not allow_native_probe:
+                raise ValueError("Dimension-unconfirmed candidate requires trial mode: " + k)
+            dimension_evidence = core.field(proposed.get("dimension_evidence"))
+            reason += "; VARIANT TO VERIFY IN NORMA: " + dimension_evidence
         if row.get("basis_code") and core.norm(row["basis_code"]) != core.norm(c["code"]):
             raise ValueError("Printed source basis cannot be replaced by agent")
         if row.get("basis_edition") and draft.edition_key(row["basis_edition"]) != draft.edition_key(c["edition"]):
@@ -258,6 +266,9 @@ def compile_plan(packet, decisions, allow_native_probe=False):
         choice = dict(action=action, candidate_id=ident, reason=reason, missing_facts=[],
                       covers=sorted(atoms(proposed["covers"], "covered scope")),
                       scope_evidence=core.field(proposed["scope_evidence"]))
+        if dimension_evidence is not None:
+            choice["confirm_dimension"] = True
+            choice["dimension_evidence"] = dimension_evidence
         if action in ("native_review", "native_probe"):
             choice["confirm_" + action] = True
         choices[k] = choice
