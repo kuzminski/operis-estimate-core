@@ -12,7 +12,7 @@ ROLES={
  "through_valve":r"\bzawor\w*\s+(?:\w+\s+){0,2}przelotow\w*",
  "gate_valve":r"\bzasuw\w*",
  "tee":r"\btrojnik\w*",
- "reducer":r"\bredukcj\w*|\bzw ezk\w*|\bzwezk\w*",
+ "reducer":r"\bredukcj\w*|\bzwezk\w*",
  "elbow":r"\bkolan\w*|\bluk\w*",
  "coupler":r"\bmuf\w*",
  "flange_adapter":r"\btulej\w*",
@@ -35,7 +35,7 @@ GENERIC={
  "valve":r"\bzawor\w*|\barmatur\w*",
  "fitting":r"\bksztalt\w*|\bpolaczen\w*|\bzlacz\w*",
  "electrofusion":r"\belektroopor\w*",
- "butt_weld":r"\bdoczol\w*",
+ "butt_weld":r"\bdoczol\w*|\bzgrzewan\w*\s+czolow\w*",
  "flanged":r"\bkolnierz\w*",
  "threaded":r"\bgwint\w*",
  "water":r"\bwodociag\w*|\bwodn\w*",
@@ -80,6 +80,9 @@ def compare(source,candidate):
         if not (a&{"tee","reducer","elbow","coupler","flange_adapter"} and
                 b=={"pipe"} and "fitting" in bt):
             conflicts.append("WORK_ROLE")
+    sa,ca=core.norm(source),core.norm(candidate)
+    if re.search(r"\b(?:montaz|ukladan|ulozen|wykonan)\w*",sa) and re.search(r"\b(?:wymian|demontaz|rozbiork|remont)\w*",ca):
+        conflicts.append("INSTALLATION_VS_REPLACEMENT")
     coverage=len(a&b)/len(a) if a else 0
     return dict(source_roles=sorted(a),candidate_roles=sorted(b),source_tags=sorted(at),
         candidate_tags=sorted(bt),semantic_conflicts=sorted(set(conflicts)),
