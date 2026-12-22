@@ -7,6 +7,7 @@ on:
       - 'estimate/agent_draft.py'
       - 'estimate/agent_catalog_rank.py'
       - 'estimate/agent_measurement.py'
+      - 'estimate/agent_catalog_batch.py'
       - 'estimate/tests/test_agent_measurement.py'
       - 'estimate/agent_catalog_enrichment.py'
       - 'estimate/tests/test_agent_draft.py'
