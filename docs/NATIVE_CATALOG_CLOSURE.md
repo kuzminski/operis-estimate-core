@@ -217,3 +217,36 @@ the complete multi-position writer is qualified.
 
 The prior CI revision f613e67 passed both suites. No raw owner files or
 case-specific monetary data committed.
+
+
+## Owner no-edit ATH round-trip control — 2026-12-22
+
+Owner reopened the restored, unpriced ten-position ATH and saved a separate
+ATH without changing any position, rate or markup. Direct field comparison
+of both files establishes:
+
+- All 10 position IDs, order, catalog codes, editions, descriptions, units
+  and quantities are identical.
+- All 21 resource master dictionaries and all 42 position RMS link
+  dictionaries are identical, including norms, quantities, prices and
+  percentage topology.
+- Every pd final flag changes from 1 to 0; every pd5 source marker changes
+  from KATSRC_KATAL to KATSRC_UNDEF. No other position fields change.
+- Outside those fields, only three title-page fields are added and the
+  native checksum changes.
+
+The no-edit control establishes source-marker loss somewhere in the tested
+Norma-authored ATH reopen/save path, independently of pricing, markups or
+RMS changes. It does not isolate opening versus saving, nor establish loss
+of catalog navigation in the UI. Do not treat KATSRC_UNDEF alone as loss of
+the numerical estimate, nor claim full native catalog editability.
+
+Decision for the next implementation: keep the original restored ATH as
+immutable catalog/RMS evidence; avoid repeated ATH round-trips as a normal
+workflow. Test fresh OPERIS priced handoff and a native KST/KSTX working
+document save/reopen separately. A KST/KSTX writer is not in scope. Use
+native UI to verify catalog navigation/editability; test nonzero material
+rates, percentage materials, and explicit markup bases separately.
+Do not relabel an unqualified position by editing marker fields alone,
+and never manufacture a native checksum. The current native marker gate
+continues to fail closed. Prior revision 2f792bf passed both CI suites.
