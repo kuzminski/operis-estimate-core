@@ -350,3 +350,25 @@ native ATH round-trip remains a separate issue. The initial corrected
 case file is a targeted private patch of the earlier trial using the
 owner's observed group records, not an independent invocation of the
 repo writer. No case files or commercial data committed.
+
+
+## Owner automatic Kz import acceptance — 2026-12-22
+
+Owner opened the corrected fresh OPERIS Kz-group trial and confirmed it
+works without manual group assignment. UI screenshot shows ten positions,
+Kz 10% with nonzero material purchase cost, Kp 65% on R+S, Z 12% on
+R+S+Kp, and the same final net value as the prior manually corrected
+native trial. Difference versus independent OPERIS scenario arithmetic
+is PLN 0.10. This closes the format-level Kz group proof for the tested
+single-group case. Both CI suites on revision 31ca289 passed.
+
+Qualification boundary: the accepted case file was a targeted patch of
+the earlier generated trial using observed native fields; it was not
+generated directly by the current repository CLI. Therefore the exact
+writer-to-Norma integration remains conditional on a fresh CLI-generated
+case and read-back. No claim of production readiness, full BOQ coverage,
+market-price accuracy, or native KSTX reopen acceptance. Prior known
+native ATH round-trip marker loss remains documented. Prioritize
+end-to-end agent execution on a real BOQ, engineering candidate quality,
+price evidence, and exception handling; avoid repetitive format trials
+unless a new case exposes a substantive failure.
