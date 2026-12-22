@@ -1,0 +1,64 @@
+import struct,unittest,tempfile,zipfile
+from pathlib import Path
+from legacy_dbf_prices import dbf,archive,candidates,resolve,specification
+from test_native_full_pricing import HEADER,MASTERS,pos
+
+def table(fields,records):
+    h=33+32*len(fields);r=1+sum(n for _,_,n in fields)
+    b=bytearray(h);b[0]=3;struct.pack_into("<IHH",b,4,len(records),h,r)
+    for i,(name,typ,n) in enumerate(fields):
+        o=32+32*i;b[o:o+len(name)]=name.encode();b[o+11]=ord(typ);b[o+16]=n
+    b[-1]=13
+    for row in records:
+        b.extend(b" ")
+        for name,typ,n in fields:
+            v=row.get(name,"").encode("cp852")
+            b.extend(v.rjust(n) if typ=="N" else v.ljust(n))
+    return bytes(b)+b"\x1a"
+
+class LegacyDBFTests(unittest.TestCase):
+    def test_dbf_and_candidate_identity(self):
+        f=[("SYM_ETO","C",7),("JM","C",3),("NAZWA","C",60),("SR","N",9)]
+        raw=table(f,[dict(SYM_ETO="100",JM="020",NAZWA="Zasuwa fi 80 mm",SR="12.34")])
+        self.assertEqual(list(dbf(raw))[0][1]["NAZWA"],"Zasuwa fi 80 mm")
+        with self.assertRaises(ValueError):list(dbf(raw[:-10]))
+        row=dict(table="CM",type="M",unit_code="020",code="100",name="Zasuwa fi 80 mm",price="12.34",locator="test")
+        m=dict(ty="M\t0",id="100\t2\t",jm="szt.\t020",na="Zasuwa fi 80 mm\t0\t")
+        self.assertEqual(candidates(m,[row],"ZP")["status"],"EXACT_REVIEW")
+        self.assertEqual(candidates(m,[dict(row,name="Zasuwa fi 50 mm")],"ZP")["status"],"NO_MATCH")
+        self.assertEqual(candidates(m,[dict(row,unit_code="040")],"ZP")["status"],"NO_MATCH")
+        self.assertEqual(candidates(m,[row,row],"ZP")["status"],"CANDIDATES_REVIEW")
+        self.assertEqual(candidates(m,[dict(row,code="101")],"ZP")["status"],"CANDIDATES_REVIEW")
+    def test_price_semantics_reject_wrong_commodity(self):
+        self.assertIsNone(specification("uszczelki gumowe fi 80 mm","Zasuwa klinowa z uszczelnieniem gumowym fi 80 mm"))
+        self.assertIsNotNone(specification("uszczelki gumowe fi 80 mm","Uszczelka gumowa płaska fi 65-80mm"))
+        self.assertIsNone(specification("śruby stalowe M14","Śruby stalowe M-16"))
+        self.assertIsNone(specification("rury PE fi 90 mm","Rura PE do odwadniania dachów fi 90 mm","Rurociąg wodociągowy"))
+        self.assertIsNone(specification("rury PE fi 90 mm","Rura PE do wody 63x5,8 mm","Rurociąg wodociągowy"))
+        self.assertIsNotNone(specification("rury PE fi 90 mm","Rura PE do wody 90x8,2 mm","Rurociąg wodociągowy"))
+        self.assertIsNone(specification("prościarka do rur PE","Prościarka do prętów"))
+    def test_actual_material_identity_conflicts(self):
+        self.assertIsNone(specification('kształtki żeliwne "F" fi 80 mm',"Kształtka silikatowa 80 mm"))
+        self.assertIsNone(specification("obudowy żeliwne do zasuw fi 80 mm","Obudowa bezpieczników 80"))
+        self.assertIsNone(specification("folia aluminiowa","Folia elastyczna w płynie"))
+        self.assertIsNone(specification("zawór przelotowy 50 mm","Zawór przelotowy fi 15 mm"))
+    def test_read_archive_and_resolve(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);z=p/"source.zip";ath=p/"source.ath"
+            ath.write_bytes((HEADER+MASTERS+pos(1,31)).encode("cp1250"))
+            f=[("SYM_ETO","C",7),("JM","C",3),("NAZWA","C",60),("SR","N",9)]
+            with zipfile.ZipFile(z,"w") as a:
+                a.writestr("1kw2026/CM126.dbf",table(f,[dict(SYM_ETO="100",JM="020",NAZWA="TEST MATERIAL",SR="12.34")]))
+                a.writestr("1kw2026/CS126.dbf",table([("SYMBOL","C",5),("NAZWA","C",60),("SR","N",9)],[]))
+                a.writestr("1kw2026/ROB126.dbf",table(f+[("REGION","C",3),("TYP","C",1)],[]))
+                a.writestr("1kw2026/CP126.dbf",table([("SYM_GRUPA","C",5),("SYM_PROD","C",3),("SYM_SZCZ","C",4),("JM_KOD","C",3),("NAZWA","C",60),("PRODUC","C",30),("CENA","N",9)],[]))
+            from operis_pricing import sha
+            e=dict(source="SYNTHETIC",locator="test",license_basis="synthetic",permitted_use="test",approved=True)
+            policy=dict(archive_sha256=sha(z),convention="PLN_NET_RESOURCE_WITHOUT_KZ",source_evidence=e,
+                choices={"1":dict(owner_price="47",evidence=e)})
+            book,r=resolve(ath,z,"1kw2026","126","ZP","2026-03-01",policy)
+            self.assertTrue(r["complete"])
+            self.assertEqual(book["resources"]["5"]["price"],"12.34")
+            self.assertEqual(book["resources"]["1"]["price"],"47")
+            self.assertFalse(r["production_approved"])
+            with self.assertRaises(ValueError):resolve(ath,z,"1kw2026","126","ZP","2026-12-01",policy)

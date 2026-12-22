@@ -196,11 +196,11 @@ def native_evidence(probe, restored):
         return {},None
     ph,rh=core.digest(probe),core.digest(restored)
     a,_=native_rows(probe); b,masters=native_rows(restored)
-    from collections import Counter
+    from collections import Counter, defaultdict
     ak=Counter(x["key"] for x in a); bk=Counter(x["key"] for x in b)
     ai=Counter(x["id"] for x in a); bi=Counter(x["id"] for x in b)
     prior={x["id"]:x for x in a}
-    evidence={}
+    matched=defaultdict(list)
     for x in b:
         k=x["key"]; p=x["pd5"]; ident=x["id"]; old=prior.get(ident)
         if not old or not ident or ai[ident]!=1 or bi[ident]!=1:
@@ -210,9 +210,10 @@ def native_evidence(probe, restored):
         except ValueError:
             continue
         if (old["key"]==k and old["description"] and old["description"]==x["description"]
-            and same_qty and ak[k]==bk[k]==1 and len(p)>=3 and p[1]=="KATSRC_KATAL"
+            and same_qty and ak[k]==bk[k] and len(p)>=3 and p[1]=="KATSRC_KATAL"
             and core.norm(p[2])==k[0] and x["links"] and all(z in masters for z in x["links"])):
-            evidence[k]=ident
+            matched[k].append(ident)
+    evidence={k:sorted(ids)[0] for k,ids in matched.items() if len(ids)==ak[k]==bk[k]}
     if ph!=core.digest(probe) or rh!=core.digest(restored):
         raise ValueError("Native reference changed")
     return evidence,dict(probe_sha256=ph,restored_sha256=rh,matched_bases=len(evidence),
@@ -253,15 +254,22 @@ def unit_for(db,row):
 
 def diameters(text):
     s=core.norm(text).replace(",",".")
-    # Avoid confusing thickness or length in mm with a pipe diameter.
-    # This is deliberately not a range/nominal-to-outer conversion engine.
-    return set(re.findall(r"(?:\bdn\b|\bfi\b|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn|nom)[a-z]*\.?\s*)?(?:[:=]\s*)?(\d+(?:\.\d+)?)",s))
+    # DN50 and fi90 occur without whitespace in BOQs. Multiple explicit
+    # nominal sizes (DN80/50, DN80x80x80) must not collapse to the first.
+    out=set()
+    pattern=r"(?:\bdn(?=\s|[:=\d])|\bfi(?=\s|[:=\d])|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn|nom)[a-z]*\.?\s*)?(?:[:=]\s*)?(\d+(?:\.\d+)?(?:\s*[/x×]\s*\d+(?:\.\d+)?)*)"
+    for m in re.finditer(pattern,s):
+        values=re.findall(r"\d+(?:\.\d+)?",m[1])
+        out.update(values)
+    return out
 
 
 def assess(db,c,row,evidence):
     x=dict(c)
     status=x["status"]
     x["catalog_status"]=status
+    from estimate.engineering_semantics import compare
+    x.update(compare(row["description"],x["description"]))
     # Keep catalog qualification and engineering warnings separate.
     a=diameters(row["description"]); b=diameters(x["description"])
     bounds=ranking.diameter_bounds(x["description"])
@@ -348,6 +356,9 @@ def assess(db,c,row,evidence):
                 x["edition"] and x["description"] and not any(t in core.norm(x["edition"]) for t in ("wycofan","nigdy nie zatwierdz")) and
                 (not source_edition or edition_key(source_edition)==edition_key(x["edition"])) and
                 not x["dimension_conflict"] and not x["material_conflict"] and not x["action_conflict"] and not x["cable_conflict"])
+    if x["semantic_conflicts"]:
+        for key in ("draft_eligible","source_basis_eligible","inferred_basis_review_eligible","experimental_probe_eligible"):
+            x[key]=False
     return x
 
 

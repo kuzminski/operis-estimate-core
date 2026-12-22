@@ -101,6 +101,10 @@ class AgentDraftTests(unittest.TestCase):
         from estimate.agent_draft import diameters
         self.assertEqual(diameters("rura o śr. zewnętrznej 63 mm, ścianka 4 mm"),{"63"})
         self.assertEqual(diameters("armatura DN: 80"),{"80"})
+        self.assertEqual(diameters("zasuwa DN50"),{"50"})
+        self.assertEqual(diameters("rura fi90"),{"90"})
+        self.assertEqual(diameters("redukcja DN80/50"),{"80","50"})
+        self.assertEqual(diameters("trójnik DN80x80x80"),{"80"})
         self.assertEqual(diameters("podsypka grubość 150 mm"),set())
         review=self.review()
         review["items"][0]["description"]="demontaż rury PE DN 90"
@@ -234,3 +238,25 @@ class AgentDraftTests(unittest.TestCase):
         self.assertIsNone(unit_for(self.db,dict(row,unit="szt.")))
         self.db.execute("INSERT INTO native_units VALUES ('zlacza','zlacza','999')")
         self.assertIsNone(unit_for(self.db,row))
+
+
+    def test_repeated_native_restore_reference_requires_all_occurrences(self):
+        with tempfile.TemporaryDirectory() as root:
+            a=Path(root)/"probe.ath"; b=Path(root)/"restored.ath"
+            header="[KOSZTORYS ATHENASOFT]\r\n"
+            pos="[POZYCJA]\r\nid=1\r\npd=TEST\tKNR\t9-99 9999-02\t9-99\t9999-02\t\t1\r\njm=m\t040\r\nna=rura PE DN 90\r\nob=2\t2\t\t1\r\n"
+            pos2=pos.replace("id=1","id=2")
+            link="pd5=TEST\tKATSRC_KATAL\tKNR 9-99 9999-02\t\r\n[RMS 5]\r\n"
+            a.write_bytes((header+pos+pos2).encode("cp1250"))
+            b.write_bytes((header+"[RMS ZEST 5]\r\n"+pos+link+pos2+link).encode("cp1250"))
+            self.assertEqual(native_evidence(a,b)[1]["matched_bases"],1)
+            b.write_bytes((header+"[RMS ZEST 5]\r\n"+pos+link+pos2).encode("cp1250"))
+            self.assertEqual(native_evidence(a,b)[1]["matched_bases"],0)
+
+
+    def test_compact_dn_does_not_reuse_wrong_native_reference(self):
+        row=dict(description="Montaż zasuwy kołnierzowej DN50",unit="szt.")
+        self.db.execute("UPDATE entries SET description='Zasuwy kołnierzowe o śr.80 mm',raw_unit='szt.',unit_key='szt',unit_code='020' WHERE id='a'")
+        c=assess(self.db,self.db.execute("SELECT * FROM entries WHERE id='a'").fetchone(),row,{})
+        self.assertTrue(c["dimension_conflict"])
+        self.assertFalse(c["draft_eligible"])

@@ -6,6 +6,7 @@ No guessed catalog identity; no automatic variants; no permission changes.
 import hashlib
 import re
 from estimate import agent_core as core
+from estimate import engineering_semantics as semantics
 
 
 # Spelling only; never convert szt. to a joint, or 100 m3 to m3 here.
@@ -72,7 +73,7 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
             return []
         terms=['"'+w+'"' for w in words[:40]]
         prefixes=['"'+(w[:5] if w.isalpha() and len(w)>6 else w)+'"'+('*' if w.isalpha() and len(w)>6 else '') for w in words[:40]]
-        queries=list(dict.fromkeys([" AND ".join(prefixes)," OR ".join(terms)," OR ".join(prefixes)]))
+        queries=list(dict.fromkeys(semantics.queries(row["description"])+[" AND ".join(prefixes)," OR ".join(terms)," OR ".join(prefixes)]))
         found={}
         hint=core.norm(row.get("search_code"))
         if hint:
@@ -90,13 +91,17 @@ def rank(db,row,evidence,assess,edition_key,limit=30):
         if row.get("basis_edition") and edition_key(row["basis_edition"])!=edition_key(c["edition"]):
             continue
         a=assess(db,original,row,evidence)
-        a["rank_score"]=lexical_score(row["description"],c["description"])
+        a["lexical_score"]=lexical_score(row["description"],c["description"])
+        a["rank_score"]=round(0.75*a["lexical_score"]+0.25*a.get("role_coverage",0),6)
         a["exact_description"]=core.norm(row["description"])==core.norm(c["description"])
         a["search_hint_match"]=bool(row.get("search_code") and core.norm(row["search_code"])==core.norm(c["code"]))
         ranked.append(a)
     def order(a):
-        conflict=any(a.get(k) for k in ("dimension_conflict","material_conflict","action_conflict","cable_conflict"))
-        return (conflict,not a["exact_description"],not a["search_hint_match"],-a["rank_score"],a["code"],a["edition"],a["id"])
+        conflict=any(a.get(k) for k in ("dimension_conflict","material_conflict","action_conflict","cable_conflict","semantic_conflicts"))
+        native_supported=bool(core.BASIS.fullmatch(a["code"]))
+        eligible=any(a.get(k) for k in ("draft_eligible","source_basis_eligible","inferred_basis_review_eligible","experimental_probe_eligible"))
+        native_observed=bool(a.get("native_reference_position") and a.get("role_confirmed") and not a.get("ambiguous_variant") and not a.get("needs_dimension_confirmation"))
+        return (conflict,not native_supported,not eligible,not a["exact_description"],not native_observed,not a["search_hint_match"],-a["rank_score"],a["code"],a["edition"],a["id"])
     return sorted(ranked,key=order)[:limit]
 
 
@@ -112,7 +117,7 @@ def propose_decisions(review, author="OPERIS catalog-first agent", *, allow_nati
     for row in review["items"]:
         candidates=row.get("candidates",[])
         valid=[x for x in candidates if not any(x.get(k) for k in
-            ("dimension_conflict","material_conflict","action_conflict","cable_conflict","needs_dimension_confirmation"))]
+            ("dimension_conflict","material_conflict","action_conflict","cable_conflict","needs_dimension_confirmation","semantic_conflicts"))]
         selected=None; action="select"; reason=""
         if row.get("basis_code"):
             # Never replace a supplied basis automatically.
@@ -125,12 +130,16 @@ def propose_decisions(review, author="OPERIS catalog-first agent", *, allow_nati
                     reason="Unique source-declared catalog basis; native RMS restoration required"
         else:
             exact=[x for x in valid if x.get("exact_description")]
-            if len(exact)==1 and eligible(exact[0]):
+            observed=[x for x in valid if x.get("draft_eligible") and x.get("native_reference_position")
+                and x.get("role_confirmed") and not x.get("ambiguous_variant") and x.get("rank_score",0)>=0.35]
+            if len(observed)==1:
+                selected=observed[0];reason="Matching work role and dimensions; exact basis previously restored in Norma; engineering scope still requires review"
+            elif len(exact)==1 and eligible(exact[0]):
                 selected=exact[0];reason="Unique exact description and compatible native unit; draft pending Norma"
             elif not exact and valid:
-                ordered=sorted(valid,key=lambda x:(-x.get("rank_score",0),x["id"]))
-                c=ordered[0]; runner=ordered[1].get("rank_score",0) if len(ordered)>1 else 0
-                if eligible(c) and c.get("rank_score",0)>=0.86 and c["rank_score"]-runner>=0.15:
+                ordered=sorted([x for x in valid if eligible(x)],key=lambda x:(-x.get("rank_score",0),x["id"]))
+                c=ordered[0] if ordered else {}; runner=ordered[1].get("rank_score",0) if len(ordered)>1 else 0
+                if eligible(c) and ((c.get("role_confirmed") and c.get("lexical_score",0)>=0.60 and c.get("rank_score",0)>=0.70 and c["rank_score"]-runner>=0.12) or (c.get("rank_score",0)>=0.86 and c["rank_score"]-runner>=0.15)):
                     selected=c;reason="Strong separated lexical match; engineering and native RMS review required"
         if selected:
             if not selected.get("draft_eligible") and selected.get("inferred_basis_review_eligible") and not row.get("basis_code"):
