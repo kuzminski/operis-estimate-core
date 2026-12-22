@@ -55,6 +55,9 @@ class PDFDraftSmoke(unittest.TestCase):
             self.assertEqual(len(rev["items"]),2)
             a,b=rev["items"]
             self.assertTrue(a["candidates"][0]["draft_eligible"])
+            proposals=p/"proposals.json"
+            run("propose","--review",review,"--decisions",proposals)
+            self.assertEqual(json.loads(proposals.read_text())["choices"][a["id"]]["action"],"select")
             decisions=p/"decisions.json"
             decisions.write_text(json.dumps(dict(author="agent",review_sha256=hashlib.sha256(core.canonical(rev)).hexdigest(),
                 choices={a["id"]:dict(action="select",candidate_id="a",reason="synthetic exact match"),
@@ -63,7 +66,7 @@ class PDFDraftSmoke(unittest.TestCase):
             run("draft",*context,"--decisions",decisions,"--output",out,"--report",report)
             rr=json.loads(report.read_text(encoding="utf-8"))
             self.assertEqual(rr["input_positions"],rr["output_positions"])
-            self.assertEqual(rr["counts"],{"CATALOG_DRAFT":1,"NATIVE_REFERENCE_DRAFT":0,"SOURCE_BASIS_NATIVE_REVIEW":0,"INFERRED_BASIS_NATIVE_REVIEW":0,"UNRESOLVED_PLACEHOLDER":1})
+            self.assertEqual(rr["counts"],{"CATALOG_DRAFT":1,"NATIVE_REFERENCE_DRAFT":0,"SOURCE_BASIS_NATIVE_REVIEW":0,"INFERRED_BASIS_NATIVE_REVIEW":0,"EXPERIMENTAL_NATIVE_PROBE":0,"UNRESOLVED_PLACEHOLDER":1})
             self.assertEqual(rr["ath_sha256"],core.digest(out))
             self.assertEqual(out.read_bytes().count(b"[POZYCJA]"),2)
             self.assertNotIn(b"[RMS",out.read_bytes())
