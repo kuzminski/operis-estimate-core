@@ -181,7 +181,8 @@ def native_rows(path):
             current=None
             if len(p)==7 and len(u)==2 and p[6]=="1" and not p[5] and p[0] and p[2]==p[3]+" "+p[4] and core.BASIS.fullmatch(p[1]+" "+p[2]) and re.fullmatch(r"\d{3}",u[1]):
                 c=dict(code=p[1]+" "+p[2],edition=p[0],raw_unit=u[0],unit_code=u[1])
-                current=dict(key=base_key(c),pd5=d.get("pd5","").split("\t"),id=d.get("id",""),links=[])
+                current=dict(key=base_key(c),pd5=d.get("pd5","").split("\t"),id=d.get("id",""),links=[],
+                             description=d.get("na",""),quantity=d.get("ob","").split("\t")[0])
                 rows.append(current)
         elif current is not None and re.fullmatch(r"RMS \d+",name):
             current["links"].append(name.split()[-1])
@@ -197,11 +198,21 @@ def native_evidence(probe, restored):
     a,_=native_rows(probe); b,masters=native_rows(restored)
     from collections import Counter
     ak=Counter(x["key"] for x in a); bk=Counter(x["key"] for x in b)
+    ai=Counter(x["id"] for x in a); bi=Counter(x["id"] for x in b)
+    prior={x["id"]:x for x in a}
     evidence={}
     for x in b:
-        k=x["key"]; p=x["pd5"]
-        if ak[k]==bk[k]==1 and len(p)>=3 and p[1]=="KATSRC_KATAL" and core.norm(p[2])==k[0] and x["links"] and all(z in masters for z in x["links"]):
-            evidence[k]=x["id"]
+        k=x["key"]; p=x["pd5"]; ident=x["id"]; old=prior.get(ident)
+        if not old or not ident or ai[ident]!=1 or bi[ident]!=1:
+            continue
+        try:
+            same_qty=Decimal(qty(old["quantity"]))==Decimal(qty(x["quantity"]))
+        except ValueError:
+            continue
+        if (old["key"]==k and old["description"] and old["description"]==x["description"]
+            and same_qty and ak[k]==bk[k]==1 and len(p)>=3 and p[1]=="KATSRC_KATAL"
+            and core.norm(p[2])==k[0] and x["links"] and all(z in masters for z in x["links"])):
+            evidence[k]=ident
     if ph!=core.digest(probe) or rh!=core.digest(restored):
         raise ValueError("Native reference changed")
     return evidence,dict(probe_sha256=ph,restored_sha256=rh,matched_bases=len(evidence),
