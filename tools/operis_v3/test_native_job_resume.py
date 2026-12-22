@@ -25,6 +25,17 @@ class ResumeTests(unittest.TestCase):
             _,r=resume(draft,report,restored,lib,"TEST","2026-12-22",scope)
             self.assertTrue(r["ready_for_priced_trial"])
             self.assertFalse(r["production_approved"])
+            # A complete set of priced catalog positions is not sufficient if
+            # the agent-declared source scope still has a missing activity.
+            original=json.loads(report.read_text())
+            graph={"1:source row":dict(required=["install","test"],covered=["install"],
+                   gaps=["test"],unresolved=[],complete=False,engineering_approved=False)}
+            report.write_text(json.dumps(dict(original,agent_scope_graph=graph)))
+            _,r=resume(draft,report,restored,lib,"TEST","2026-12-22",scope)
+            self.assertFalse(r["ready_for_priced_trial"])
+            self.assertEqual(r["task_counts"]["REVIEW_SOURCE_SCOPE"],1)
+            self.assertIsNone(r["net"])
+            report.write_text(json.dumps(original))
             scope["positions"]["1"]["required_materials"][0]["all_of"]=["wrong material"]
             _,r=resume(draft,report,restored,lib,"TEST","2026-12-22",scope)
             self.assertFalse(r["ready_for_priced_trial"])

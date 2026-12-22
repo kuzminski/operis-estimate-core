@@ -34,8 +34,9 @@ def diameter_bounds(description):
     """Recognize only explicit diameter context, not layer thickness/length.
     Return range endpoints, without converting nominal DN to outer diameter.
     """
-    s=core.norm(description).replace(",",".")
-    prefix=r"(?:\bdn\b|\bfi\b|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn|nom)[a-z]*\.?\s*)?(?:[:=]\s*)?"
+    # Preserve the engineering uppercase symbol OD before case-folding.
+    s=core.norm(re.sub(r"(?<!\w)OD(?=\s|[:=\d])","od_explicit ",str(description or ""))).replace(",",".")
+    prefix=r"(?:\bdn(?=\s|[:=\d])|\bfi(?=\s|[:=\d])|\bod(?=[:=\d])|\bod_explicit\b|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn|nom)[a-z]*\.?\s*)?(?:[:=]\s*)?"
     out=[]
     from decimal import Decimal
     for m in re.finditer(prefix+r"(?:od\s*)?(\d+(?:\.\d+)?)\s*(?:-|–|do)\s*(\d+(?:\.\d+)?)",s):

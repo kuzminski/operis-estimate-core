@@ -8,17 +8,16 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    ledger per docs/AGENT_PDF_DRAFT.md. Treat unstated geometry and material
    variants as unresolved or explicitly labelled scenario assumptions.
 2. Locate the enriched catalogue index and permission record. Verify hashes
-   and permissions; do not generate or assume license approvals. Run
-   `python -m estimate.agent_catalog_batch --index INDEX --pdf PDF --ledger LEDGER --permission PERMIT --auto --allow-native-probe --output PROBA_INCOMPLETE_JOB.ath --report REPORT`.
-   Inspect the report, refine ambiguous candidates, and rerun with an
-   explicit plan when needed. A source coverage of 90% is a minimum project
-   target, not a certificate of correct matching. Every deferred source
-   row must remain in the exception queue. Never call candidate text in a
-   comment a catalog basis.
-   For the opt-in hybrid agent route, see docs/AGENT_HYBRID_CATALOG.md:
-   generate the packet, have the bot propose exact candidate IDs and atomic
-   scope, compile the plan, then use the existing independent batch exporter.
-   Ranking scores are not probabilities; an agent plan is not approval.
+   and permissions; do not generate or assume license approvals. For a bot
+   capable of reading structured candidates and writing decisions, use the
+   hybrid packet -> agent choices -> scope compiler -> batch exporter route
+   in docs/AGENT_HYBRID_CATALOG.md. Prefer this over iterating legacy regexes.
+   Optional local embedding/reranker weights improve candidate retrieval only
+   when actually available; report their absence explicitly. The legacy
+   agent_catalog_batch --auto --allow-native-probe path remains a diagnostic
+   fallback, not an engineering approval or proof of coverage. Every deferred
+   source row must remain in the exception queue. Never call candidate text in
+   a comment a catalog basis.
 3. Use a first immutable native ATH from Norma STANDARD's bulk RMS restore,
    or an appropriately qualified and permission-bound native reference.
    Verify catalog identity, units, quantities and actual RMS against the
@@ -27,7 +26,9 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    not a priced individual estimate with fake catalogue labels.
 4. For prices, prefer the user-supplied licensed RMS price source. Read legacy
    SEKOCENBUD DBF via `tools/operis_v3/legacy_dbf_prices.py` (see
-   docs/AGENT_AUTONOMY.md). Use actual quarter, exact unit, full identity,
+   docs/AGENT_AUTONOMY.md). Prefer the unified price packet and explicit
+   pricing profile in docs/AGENT_HYBRID_CATALOG.md for bot-controlled jobs.
+   Use actual quarter, exact unit, full identity,
    evidence of source and pricing convention. Do not use the folder with
    purchase costs already included if adding Kz separately. Do not use
    one uniform material/sprzet rate unless user explicitly requests a

@@ -50,6 +50,24 @@ def resume(draft,draft_report,restored,library,region,day,scope,*,profile=None):
             raise ValueError("Resume profile region/date mismatch")
         book["policy"]=p["policy"]
     tasks=[]
+    if "agent_scope_graph" in original:
+        graph=original["agent_scope_graph"]
+        source_keys={str(x["page"])+":"+x.get("measurement",{}).get("source_locator",x["locator"])
+                     for x in expected.values()}
+        if not isinstance(graph,dict) or set(graph)!=source_keys:
+            raise ValueError("Agent scope graph does not reconcile to source rows")
+        for source,g in graph.items():
+            required,covered=g.get("required"),g.get("covered")
+            if (not isinstance(required,list) or not required or not isinstance(covered,list)
+                or len(set(required))!=len(required) or len(set(covered))!=len(covered)
+                or not set(covered)<=set(required)
+                or set(g.get("gaps",[]))!=set(required)-set(covered)):
+                raise ValueError("Invalid source scope graph")
+            if g.get("complete") is not True or g.get("gaps") or g.get("unresolved"):
+                tasks.append(dict(task="REVIEW_SOURCE_SCOPE",source_key=source,
+                                  gaps=g.get("gaps",[]),unresolved=g.get("unresolved",[])))
+            elif set(required)!=set(covered):
+                raise ValueError("Incomplete source scope marked complete")
     for ident,row in actual.items():
         src=expected[ident];spec=specs.get(ident,{})
         locator=src.get("measurement",{}).get("source_locator",src["locator"])

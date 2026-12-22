@@ -1,6 +1,6 @@
 # P0 — hybrid retrieval and agent-controlled catalog scope
 
-This is an opt-in implementation slice, not P0 closure. It follows the
+This is a preferred bot-operated draft route, not P0 closure. It follows the
 research direction: typed work intent, wide candidate retrieval, reranking,
 hard validators, explicit structured scope, selective abstention and an
 independent benchmark. Do not equate shortlist eligibility with correctness.
@@ -78,8 +78,10 @@ license grant. The baseline works without models.
 
    Supply the same native reference arguments used for packet if applicable.
    Catalog assignment and scope coverage remain distinct from engineering
-   approval. Native restore, RMS review and final price validation are
-   unchanged. Do not call a partial draft complete.
+   approval. Native restore may still be tried on a partial draft, but
+   unresolved source-scope gaps block ready-for-priced-trial in the resume
+   stage. RMS review and final price validation remain independent. Do not
+   call a partial draft complete.
 
 4. In licensed Norma restore RMS, then use legacy_dbf_prices.py and
    native_job_resume.py as documented in AGENT_AUTONOMY.md. User rate and

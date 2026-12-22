@@ -79,7 +79,8 @@ def typed_diameters(text):
     number=r"(\d+(?:\.\d+)?(?:\s*[/x×]\s*\d+(?:\.\d+)?)*)"
     prefixes={
         "DN":r"(?:\bdn(?=\s|[:=\d])|\bsrednic\w*\s+nominaln\w*)",
-        "OD":r"(?:\bod(?=\s|[:=\d])|\bsr\.?\s+zewn\w*|\bsrednic\w*\s+zewn\w*)",
+        # Polish "od 80" means "from 80", not outside diameter.
+        "OD":r"(?:\bod(?=[:=\d])|\bsr\.?\s+zewn\w*|\bsrednic\w*\s+zewn\w*)",
     }
     out={}
     for kind,prefix in prefixes.items():
@@ -87,6 +88,11 @@ def typed_diameters(text):
         for m in re.finditer(prefix+r"\s*(?:[:=]\s*)?"+number,s):
             values.update(re.findall(r"\d+(?:\.\d+)?",m[1]))
         if values:out[kind]=values
+    # Spaced uppercase OD is an explicit engineering symbol; lower-case
+    # spaced od is ambiguous Polish prose and must not be interpreted.
+    for m in re.finditer(r"(?<!\w)OD(?=\s|[:=\d])\s*(?:[:=]\s*)?"+number,
+                         str(text or "").replace(",",".")):
+        out.setdefault("OD",set()).update(re.findall(r"\d+(?:\.\d+)?",m[1]))
     return out
 
 

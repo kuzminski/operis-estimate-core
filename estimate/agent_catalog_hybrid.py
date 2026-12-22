@@ -6,7 +6,6 @@ inference. The legacy exporter still independently validates every choice.
 import argparse
 import hashlib
 import math
-import re
 from collections import defaultdict
 from pathlib import Path
 from estimate import agent_core as core
@@ -38,13 +37,13 @@ def source_key(row):
 def intent(row):
     """Typed evidence, not a guessed specification. DN and OD stay distinct."""
     text = row["description"]
-    normalized = core.norm(text).replace(",", ".")
+    dimensions = semantics.typed_diameters(text)
     roles, tags = semantics.profile(text)
     return dict(operation=key(row), source=source_key(row), description=text,
                 quantity=row["quantity"], unit=row["unit"], roles=sorted(roles),
                 tags=sorted(tags),
-                explicit_dn=sorted(set(re.findall(r"(?<!\w)dn\s*(\d+(?:\.\d+)?)", normalized))),
-                explicit_od=sorted(set(re.findall(r"(?<!\w)od\s*(\d+(?:\.\d+)?)", normalized))),
+                explicit_dn=sorted(dimensions.get("DN",set())),
+                explicit_od=sorted(dimensions.get("OD",set())),
                 other_diameter_mentions=sorted(draft.diameters(text)),
                 cable_sections=sorted(legacy.cable_sections(text)),
                 source_basis=row.get("basis_code", ""),

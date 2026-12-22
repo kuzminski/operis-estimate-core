@@ -40,6 +40,13 @@ class HybridTest(unittest.TestCase):
         self.assertTrue(diameter_namespace_conflict("DN80","DN90 OD80"))
         self.assertFalse(diameter_namespace_conflict("DN80","DN80"))
         self.assertFalse(diameter_namespace_conflict("DN80","DN50-100"))
+        from estimate.engineering_semantics import typed_diameters
+        from estimate.agent_catalog_rank import diameter_bounds
+        from decimal import Decimal
+        self.assertEqual(typed_diameters("od 50 do 100 mm"),{})
+        self.assertEqual(typed_diameters("OD 90"),{"OD":{"90"}})
+        self.assertEqual(typed_diameters("od90"),{"OD":{"90"}})
+        self.assertIn((Decimal("50"),Decimal("100")),diameter_bounds("DN50-100"))
 
     def test_compile_scope_and_binding(self):
         p=packet()

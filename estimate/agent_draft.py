@@ -271,7 +271,10 @@ def assess(db,c,row,evidence):
     from estimate.engineering_semantics import compare
     x.update(compare(row["description"],x["description"]))
     # Keep catalog qualification and engineering warnings separate.
+    from estimate.engineering_semantics import typed_diameters
     a=diameters(row["description"]); b=diameters(x["description"])
+    for values in typed_diameters(row["description"]).values(): a.update(values)
+    for values in typed_diameters(x["description"]).values(): b.update(values)
     bounds=ranking.diameter_bounds(x["description"])
     # The first endpoint of a range is also returned by diameters(). A range
     # must therefore be evaluated before using discrete diameter evidence.

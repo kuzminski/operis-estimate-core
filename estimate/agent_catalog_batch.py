@@ -76,6 +76,8 @@ def run(index,pdf,ledger,permit,plan,output,report,*,probe=None,restored=None,ti
         description=x["description"],reason=x["reason"],candidate=x["candidate"]) for x in rr["rows"]
         if x["status"]=="UNRESOLVED_PLACEHOLDER"]
     rr["delivery_state"]="CATALOG_RESTORE_REQUIRED" if rr["catalog_coverage_gate"]=="PASS" else "CATALOG_SELECTION_REQUIRED"
+    if agent_scope is not None and not all(x["complete"] for x in agent_scope.values()):
+        rr["delivery_state"]="AGENT_SCOPE_REVIEW_REQUIRED" if rr["catalog_coverage_gate"]=="PASS" else "CATALOG_SELECTION_REQUIRED"
     with output.open("xb") as f:
         try: f.write(data)
         except Exception:
