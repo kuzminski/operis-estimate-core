@@ -20,4 +20,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest -v estimate.tests.test_agent_donor_v2 estimate.tests.test_agent_donor_legacy
+      - run: python -m unittest -v estimate.tests.test_agent_donor_v2 estimate.tests.test_agent_donor_legacy estimate.tests.test_agent_donor_apply
