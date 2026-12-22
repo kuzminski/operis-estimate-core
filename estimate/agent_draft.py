@@ -243,7 +243,7 @@ def diameters(text):
     s=core.norm(text).replace(",",".")
     # Avoid confusing thickness or length in mm with a pipe diameter.
     # This is deliberately not a range/nominal-to-outer conversion engine.
-    return set(re.findall(r"(?:\bdn\b|\bfi\b|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn)[a-z]*\.?\s*)?(?:[:=]\s*)?(\d+(?:\.\d+)?)",s))
+    return set(re.findall(r"(?:\bdn\b|\bfi\b|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn|nom)[a-z]*\.?\s*)?(?:[:=]\s*)?(\d+(?:\.\d+)?)",s))
 
 
 def assess(db,c,row,evidence):
@@ -252,8 +252,18 @@ def assess(db,c,row,evidence):
     x["catalog_status"]=status
     # Keep catalog qualification and engineering warnings separate.
     a=diameters(row["description"]); b=diameters(x["description"])
-    x["dimension_conflict"]=bool(a and b and a.isdisjoint(b))
-    x["dimension_unconfirmed"]=bool(a and not b)
+    bounds=ranking.diameter_bounds(x["description"])
+    # The first endpoint of a range is also returned by diameters(). A range
+    # must therefore be evaluated before using discrete diameter evidence.
+    if bounds:
+        covered={v for v in a if any(lo<=Decimal(v)<=hi for lo,hi in bounds)}
+        x["dimension_conflict"]=bool(a and covered!=a)
+        x["dimension_unconfirmed"]=False
+        x["dimension_range_match"]=bool(a and covered==a)
+    else:
+        x["dimension_conflict"]=bool(a and b and not a.issubset(b))
+        x["dimension_unconfirmed"]=bool(a and not b)
+        x["dimension_range_match"]=False
     groups=(
         ("pe","pehd","hdpe"),("pvc","pcv"),("stal","stalowy","stalowe","stalowych"),
         ("zeliwo","zeliwny","zeliwne","zeliwnych"),("pp","polipropylen"),
