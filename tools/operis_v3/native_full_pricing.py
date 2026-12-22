@@ -150,8 +150,9 @@ def summary(d,kz,kp,z,policy,with_markup,unit=False):
     lines=["kb"+key+"="+sum7(d)]
     n=d
     if with_markup:
+        if total(kz)!=0:
+            lines+=["kz"+key+"="+a(total(kz))+"\t"+policy["kz"]+"%"]
         for name,label,v,base,formula in (
-            ("Kz","Koszty zakupu",kz,d[1],"M"),
             ("Kp","Koszty pośrednie",kp,d[0]+d[2],"R+S"),
             ("Z","Zysk",z,d[0]+d[2]+total(kp),"R+S+Kp(R+S)")):
             lines+=["na"+key+"="+sum7(v)+a(base)+"\t"+name+"\t"+label+"\t"+policy[name.lower()]+"% ("+formula+")"]
@@ -164,11 +165,24 @@ def markup_defs(p):
     # This combination still requires native nonzero-material acceptance.
     lines=["[NARZUTY NORMA 2]","na=Koszty zakupu\tKz","wa="+p["kz"]+"\t1\t0\t","op=1\t1","nm=3","",
         "[NARZUTY NEX 1]","na=Koszt zakupu\tKz","kz="+p["kz"]+"\t\t1",""]
+    if dec(p["kz"])>0:
+        # Owner native save: group declaration AND per-master kz5 are required.
+        lines+=["[NARZUTY NORMA 2]","na=Koszty zakupu\tKz","wa="+p["kz"]+"\t1\t0\t","op=1\t1","nm=3","",
+                "[NARZUTY NEX 1]","na=Koszt zakupu\tKz","kz="+p["kz"]+"\tgrupa1\t1",""]
     for k,label,b in (("Kp","Koszty pośrednie",""),("Z","Zysk","+Kp")):
         rate=p[k.lower()]
         lines+=["[NARZUTY NORMA 2]","na="+label+"\t"+k,"wa="+rate+"\t1\t0\t","op=1\t0","nr=1","ns=1","",
             "[NARZUTY NEX 2]","na="+label+"\t"+k,"wa="+rate+"\t1\t1\t0","nr=1\tR"+b+"\t1\t"+rate+"\t0","ns=1\tS"+b+"\t1\t"+rate+"\t0",""]
     return lines
+
+def kz_group_record(rate,quantity,percent=False):
+    """Single all-material group, calibrated on owner STANDARD save.
+    Do not generalize opaque fields to other group types.
+    """
+    q=a(quantity)
+    tail=a(quantity*dec(rate)/100) if percent else q
+    return "\t".join(("0","4",rate,"","0","1","1",q,"0","2","grupa1","1",tail,""))
+
 
 def render(path,book,title,*,with_markup=False):
     with localcontext() as ctx:
@@ -177,9 +191,17 @@ def render(path,book,title,*,with_markup=False):
         if not r["complete"]:raise ValueError("Incomplete/blocked estimate; inspect report, never substitute zero rates")
         p=r["policy"]; d,kz,kp,z=(r[k] for k in ("direct","kz","kp","z"))
         amount=defaultdict(D); values=defaultdict(D)
+        grouped=with_markup and dec(p["kz"])>0
         for row in r["rows"]:
+            lookup={l["id"]:l for l in row["links"]}
             for l in row["links"]:
-                amount[l["ref"]]+=dec(l["il"]);values[l["ref"]]+=l["value"]
+                qty=dec(l["il"])
+                if grouped and l["kind"]=="percent":
+                    # Observed native percentage amounts are monetary base
+                    # equivalents, not physical quantities or catalogue norms.
+                    qty=total(dec(lookup[i]["il"])*lookup[i]["rate"] for i in l["base_members"])*l["norm"]/100
+                    l["native_percent_amount"]=qty
+                amount[l["ref"]]+=qty;values[l["ref"]]+=l["value"]
         lines=["[KOSZTORYS ATHENASOFT]","wf=5","pr=OPERIS\t0.6","nan="+txt(title),
             "wan=PLN","wbn=PLN\tzł","wk="+a(r["net"] if with_markup else total(d))]
         if with_markup:lines+=["na=Koszty zakupu\tKoszty pośrednie\tZysk","wn="+"\t".join(a(total(x)) for x in (kz,kp,z))]
@@ -187,9 +209,13 @@ def render(path,book,title,*,with_markup=False):
         if with_markup:lines+=markup_defs(p)
         for ref,m in masters.items():
             rate=prices.get(ref,D(0))
+            ce=D(1) if grouped and is_percent(m) else rate
             lines+=["[RMS ZEST "+ref+"]",*[k+"="+m[k] for k in ("ty","na","id","jm")],
-                "ce="+a(rate)+"\t\t\t\t\t0\t\t","cw="+a(rate)+("\t\t" if is_percent(m) else "\tPLN\t")+a(rate),
-                "wa="+a(values[ref]),"il="+a(amount[ref]),""]
+                "ce="+a(ce)+"\t\t\t\t\t0\t\t","cw="+a(rate)+("\t\t" if is_percent(m) else "\tPLN\t")+a(rate),
+                "wa="+a(values[ref]),"il="+a(amount[ref])]
+            if grouped and m["ty"] in ("M\t0","M\t1"):
+                lines+=["kz5="+kz_group_record(p["kz"],amount[ref],is_percent(m))]
+            lines+=[""]
         for i,(orig,row) in enumerate(zip(doc["positions"],r["rows"]),1):
             q=dec(row["quantity"]); d,kz,kp,z=(row[k] for k in ("direct","kz","kp","z"))
             un=[[unit_money(x/q) for x in v] for v in (d,kz,kp,z)]
@@ -201,14 +227,17 @@ def render(path,book,title,*,with_markup=False):
             lines+=["","[PODSUMOWANIE]","wa=",*summary(d,kz,kp,z,p,with_markup),"pr=2",
                 *summary(*un,p,with_markup,unit=True),"","[PRZEDMIAR]","wo="+a(q)+"\t1\t"+a(q),""]
             # Preserve local link IDs; np refers to them, not master IDs.
-            # Percent il/ij are retained in the observed zero-amount shape.
-            # Their nonzero monetary semantics are explicitly experimental.
+            # For grouped Kz, reproduce the observed monetary-equivalent
+            # percent quantities; no original unit norm or linkage changes.
             for l in row["links"]:
                 lines+=["[RMS "+l["ref"]+"]","id="+l["id"],"nz="+l["nz"],"np="+l["np"]]
                 if l["op"]:lines+=["op="+l["op"]]
-                lines+=["wa="+a(l["value"]),"wb="+a(l["value"]+l["kz"]+l["kp"]+l["z"] if with_markup else l["value"]),"il="+l["il"],"uw=","kj="+a(unit_money(l["value"]/q)),"ij="+l["ij"],""]
+                il=l["il"]; ij=l["ij"]
+                if "native_percent_amount" in l:
+                    v=l["native_percent_amount"];il=a(v);ij=a(v/q)+"\t"+a(v)
+                lines+=["wa="+a(l["value"]),"wb="+a(l["value"]+l["kz"]+l["kp"]+l["z"] if with_markup else l["value"]),"il="+il,"uw=","kj="+a(unit_money(l["value"]/q)),"ij="+ij,""]
         data=("\r\n".join(lines)+"\r\n").encode("cp1250")
-        r.update(ath_sha256=hashlib.sha256(data).hexdigest(),markups_included=with_markup,native_acceptance="REQUIRED")
+        r.update(ath_sha256=hashlib.sha256(data).hexdigest(),markups_included=with_markup,kz_group="grupa1" if grouped else None,native_acceptance="REQUIRED")
         return data,r
 
 def main():
