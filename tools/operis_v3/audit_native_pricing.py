@@ -45,10 +45,60 @@ def summary(path):
     return header,totals,markups
 
 
+def neutral_single_position_rounding(path,direct,net):
+    """Recognize only the observed no-markup single-position rounding path.
+    Require all position and project totals to reconcile; no blanket tolerance.
+    """
+    raw=Path(path).read_bytes().decode("cp1250")
+    sections=re.split(r"(?m)^[ \t]*(-?)\[([^\]\r\n]+)\][ \t]*\r?$",raw)
+    positions=[]; current=None
+    for i in range(1,len(sections)-2,3):
+        disabled,name,body=sections[i:i+3]
+        if disabled:
+            if name=="POZYCJA": current=None
+            continue
+        if name=="POZYCJA":
+            current=dict(fields=dict(l.split("=",1) for l in body.splitlines() if "=" in l),summaries=[])
+            positions.append(current)
+        elif name.startswith("ELEMENT "):
+            return None
+        elif name=="PODSUMOWANIE" and current is not None:
+            current["summaries"].append(body)
+    if len(positions)!=1 or len(positions[0]["summaries"])!=1:
+        return None
+    p=positions[0]
+    body=p["summaries"][0]
+    if any(l.startswith("na=") for l in body.splitlines()):
+        return None
+    f=dict(l.split("=",1) for l in body.splitlines() if "=" in l)
+    try:
+        q=value(p["fields"]["ob"].split("\t")[0])
+        def four(key):
+            a=f[key].split("\t")
+            if len(a)<4: raise ValueError("Missing summary components")
+            return [value(x) for x in a[:4]]
+        kd,kn,ud,un=(four(k) for k in ("kb","wc","kbj","wcj"))
+        cj=value(p["fields"]["cj"].split("\t")[0])
+    except (KeyError,ValueError,ArithmeticError):
+        return None
+    if not (q>0 and kd==direct and kn==net and direct[1:]==net[1:]
+        and ud[1:]==un[1:] and ud[0]==sum(ud[1:])
+        and direct[0]==sum(direct[1:])
+        and direct[1:]==[money(q*x) for x in ud[1:]]
+        and un[0]==cj==money(ud[0]) and net[0]==money(q*un[0])):
+        return None
+    return dict(method="OBSERVED_NEUTRAL_SINGLE_POSITION_UNIT_ROUNDING",
+                direct_unit=str(ud[0]),rounded_unit=str(un[0]),quantity=str(q),
+                difference=str(net[0]-direct[0]))
+
+
 def audit(path,policy):
     header,t,markups=summary(path)
     direct=t["kb"];net=t["wc"];issues=[]
-    if direct[0]!=sum(direct[1:]) or net[0]!=sum(net[1:]):
+    rounding=None
+    if not markups and all(value(policy[k])==0 for k in ("kp","kz","z")) and net[0]!=direct[0]:
+        rounding=neutral_single_position_rounding(path,direct,net)
+    if direct[0]!=sum(direct[1:]) or (net[0]!=sum(net[1:]) and rounding is None):
         issues.append("RMS_SUM_MISMATCH")
     if value(header["wk"])!=net[0]:
         issues.append("HEADER_TOTAL_MISMATCH")
@@ -79,11 +129,11 @@ def audit(path,policy):
     for i,k in enumerate(("R","M","S"),1):
         if direct[i]+sum((m[k] for m in markups.values()),D(0))!=net[i]:
             issues.append("NET_COMPONENT_MISMATCH_"+k)
-    if direct[0]+sum((m["amount"] for m in markups.values()),D(0))!=net[0]:
+    if direct[0]+sum((m["amount"] for m in markups.values()),D(0))!=net[0] and rounding is None:
         issues.append("NET_TOTAL_MISMATCH")
     return dict(source_sha256=sha(path),direct_net=str(direct[0]),net=str(net[0]),
         markups={k:{a:str(b) for a,b in m.items()} for k,m in markups.items()},
-        expected_policy=policy,issues=issues,pass_explicit_summary=not issues,
+        expected_policy=policy,rounding_reconciliation=rounding,issues=issues,pass_explicit_summary=not issues,
         scope="EXPLICIT_ATH_SUMMARY_ONLY_NOT_NATIVE_UI_OR_NORM_VALIDATION")
 
 
