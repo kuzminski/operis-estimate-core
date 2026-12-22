@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
+from contextlib import closing
 from pathlib import Path
 
 ALLOWED = {'PAIRED_CANDIDATE', 'ATH_ONLY_CANDIDATE'}
@@ -52,14 +53,37 @@ def key(row):
     return tuple(norm(row[k]) for k in ('catalog_type', 'catalog_no', 'position_no'))
 
 
-def packet(db, target, expected_sha, limit=8):
+def targeted_terms(query, donor):
+    """Explicit agent search terms; prefix matching for inflected words, exact digits."""
+    if query is None:
+        return False
+    if query.get('unit_raw') is not None and donor['unit_raw'] != query['unit_raw']:
+        return False
+    words = tokens(donor['description']) | set().union(*(tokens(r['resource_name']) for r in donor['rms']))
+    return all(any(w == term if term.isdecimal() else w.startswith(term) for w in words) for term in query['terms'])
+
+
+def validate_queries(queries, rows):
+    if not isinstance(queries, dict) or set(queries) - {r['position_id'] for r in rows}:
+        raise ValueError('Unknown targeted query position')
+    for query in queries.values():
+        if not isinstance(query, dict) or set(query)-{'terms','reason','unit_raw'}:
+            raise ValueError('Invalid targeted query')
+        terms=query.get('terms')
+        if not isinstance(terms,list) or not 1<=len(terms)<=8 or any(not isinstance(t,str) or not re.fullmatch(r'[^\W_]+',t) or t!=t.casefold() or (not t.isdecimal() and len(t)<3) for t in terms):
+            raise ValueError('Invalid targeted terms')
+        if not isinstance(query.get('reason'),str) or not query['reason'].strip() or ('unit_raw' in query and not isinstance(query['unit_raw'],str)):
+            raise ValueError('Query needs reason and valid optional unit')
+
+
+def packet(db, target, expected_sha, limit=8, queries=None):
     if not 1 <= limit <= 50:
         raise ValueError('limit must be 1..50')
     raw = Path(db).read_bytes()
     if digest(raw) != expected_sha.lower():
         raise ValueError('Donor database SHA mismatch')
     # A private in-memory snapshot avoids changing the source and TOCTOU reads.
-    with sqlite3.connect(':memory:') as con:
+    with closing(sqlite3.connect(':memory:')) as con:
         con.deserialize(raw)
         con.execute('PRAGMA trusted_schema=OFF')
         con.execute('PRAGMA query_only=ON')
@@ -101,8 +125,11 @@ def packet(db, target, expected_sha, limit=8):
             usable.append(d)
     data = Path(target).read_bytes()
     rows = read_target(data)
+    if queries is not None:
+        validate_queries(queries,rows)
     for t in rows:
         ranked = []
+        query=(queries or {}).get(t['position_id'])
         tt = tokens(t['description'])
         for d in usable:
             exact = all(key(t)) and key(t) == key(d)
@@ -110,23 +137,27 @@ def packet(db, target, expected_sha, limit=8):
             unit = t['unit_raw'] == d['unit_raw']
             dt = tokens(d['description'])
             similarity = len(tt & dt) / max(1, len(tt | dt))
-            if not exact and similarity < .12:
+            targeted=targeted_terms(query,d)
+            if not exact and not targeted and similarity < .12:
                 continue
-            tier = 'EXACT_ID_EDITION_UNIT' if exact and edition and unit else 'EXACT_ID_REVIEW' if exact else 'DESCRIPTION_REVIEW'
-            score = (int(exact), int(edition and unit), int(unit), similarity)
+            tier = 'EXACT_ID_EDITION_UNIT' if exact and edition and unit else 'EXACT_ID_REVIEW' if exact else 'TARGETED_REVIEW' if targeted else 'DESCRIPTION_REVIEW'
+            score = (int(exact), int(targeted), int(edition and unit), int(unit), similarity)
             ranked.append((score, d['pair_id'], d['position_id'], tier, d))
         ranked.sort(key=lambda x: (tuple(-v for v in x[0]), x[1], x[2]))
         t['exact_identity_count'] = sum(x[3] == 'EXACT_ID_EDITION_UNIT' for x in ranked)
-        t['exact_basis_count'] = sum(x[3] != 'DESCRIPTION_REVIEW' for x in ranked)
+        t['exact_basis_count'] = sum(x[3] in ('EXACT_ID_EDITION_UNIT','EXACT_ID_REVIEW') for x in ranked)
         t['candidates'] = [dict(tier=x[3], observation=x[4]) for x in ranked[:limit]]
     missing = [t for t in rows if not t['existing_rms']]
-    return dict(schema='operis.donor-candidates.v1', database_sha256=expected_sha.lower(),
+    result=dict(schema='operis.donor-candidates.v1', database_sha256=expected_sha.lower(),
                 target_sha256=digest(data), historical_sources=len(eligible), candidate_positions=len(usable),
                 summary=dict(positions=len(rows), missing_rms=len(missing),
                     missing_with_exact_basis=sum(bool(t['exact_basis_count']) for t in missing),
                     missing_with_exact_identity=sum(bool(t['exact_identity_count']) for t in missing),
                     missing_with_any_candidate=sum(bool(t['candidates']) for t in missing)),
                 qualified_norms=0, rows=rows)
+    if queries is not None:
+        result.update(queries=queries,candidate_limit=limit)
+    return result
 
 
 def main():
@@ -136,8 +167,9 @@ def main():
     p.add_argument('--sha256', required=True)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--limit', type=int, default=8)
+    p.add_argument('--queries', type=Path)
     a = p.parse_args()
-    result = packet(a.db, a.target, a.sha256, a.limit)
+    result = packet(a.db, a.target, a.sha256, a.limit, json.loads(a.queries.read_text(encoding='utf-8-sig')) if a.queries else None)
     with a.output.open('x', encoding='utf-8') as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     print(json.dumps(result['summary']))
