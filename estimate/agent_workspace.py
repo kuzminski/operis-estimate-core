@@ -70,6 +70,7 @@ def state_file(job):
 
 
 def load(job):
+    job = private(job)
     s = read(state_file(job))
     if s.get("schema") != SCHEMA or Path(s["job"]).resolve() != job:
         raise ValueError("Invalid or relocated workspace; initialize a new job")

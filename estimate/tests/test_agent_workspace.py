@@ -6,6 +6,7 @@ import unittest
 import sys
 import zipfile
 from pathlib import Path
+from contextlib import closing
 from pypdf import PdfWriter
 from pypdf.generic import NameObject, DictionaryObject, DecodedStreamObject
 from estimate import agent_workspace as ws, agent_catalog_hybrid as h, agent_core as core
@@ -31,7 +32,7 @@ class WorkspaceTests(unittest.TestCase):
         page[NameObject("/Contents")]=w._add_object(st);w.write(self.pdf)
         permit=dict(catalog_sha256="a"*64,units_sha256="b"*64,license_basis="synthetic",permitted_use="test only",matching=True,export=True)
         ws.write(self.permit,permit)
-        with sqlite3.connect(self.index) as db:
+        with closing(sqlite3.connect(self.index)) as db, db:
             db.executescript("""CREATE TABLE meta(value TEXT);
                 CREATE TABLE entries(id,code,code_key,edition,description,raw_unit,unit_key,unit_code,status);
                 CREATE VIRTUAL TABLE search USING fts5(id UNINDEXED,description);
