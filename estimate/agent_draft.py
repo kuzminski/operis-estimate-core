@@ -254,9 +254,14 @@ def unit_for(db,row):
 
 def diameters(text):
     s=core.norm(text).replace(",",".")
-    # Avoid confusing thickness or length in mm with a pipe diameter.
-    # This is deliberately not a range/nominal-to-outer conversion engine.
-    return set(re.findall(r"(?:\bdn\b|\bfi\b|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn|nom)[a-z]*\.?\s*)?(?:[:=]\s*)?(\d+(?:\.\d+)?)",s))
+    # DN50 and fi90 occur without whitespace in BOQs. Multiple explicit
+    # nominal sizes (DN80/50, DN80x80x80) must not collapse to the first.
+    out=set()
+    pattern=r"(?:\bdn(?=\s|[:=\d])|\bfi(?=\s|[:=\d])|[ø⌀]|\bsr\.?|\bsrednic[a-z]*)\s*(?:(?:zewn|wewn|nom)[a-z]*\.?\s*)?(?:[:=]\s*)?(\d+(?:\.\d+)?(?:\s*[/x×]\s*\d+(?:\.\d+)?)*)"
+    for m in re.finditer(pattern,s):
+        values=re.findall(r"\d+(?:\.\d+)?",m[1])
+        out.update(values)
+    return out
 
 
 def assess(db,c,row,evidence):
