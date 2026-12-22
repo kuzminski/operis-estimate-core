@@ -101,6 +101,10 @@ class AgentDraftTests(unittest.TestCase):
         from estimate.agent_draft import diameters
         self.assertEqual(diameters("rura o śr. zewnętrznej 63 mm, ścianka 4 mm"),{"63"})
         self.assertEqual(diameters("armatura DN: 80"),{"80"})
+        self.assertEqual(diameters("zasuwa DN50"),{"50"})
+        self.assertEqual(diameters("rura fi90"),{"90"})
+        self.assertEqual(diameters("redukcja DN80/50"),{"80","50"})
+        self.assertEqual(diameters("trójnik DN80x80x80"),{"80"})
         self.assertEqual(diameters("podsypka grubość 150 mm"),set())
         review=self.review()
         review["items"][0]["description"]="demontaż rury PE DN 90"
@@ -248,3 +252,11 @@ class AgentDraftTests(unittest.TestCase):
             self.assertEqual(native_evidence(a,b)[1]["matched_bases"],1)
             b.write_bytes((header+"[RMS ZEST 5]\r\n"+pos+link+pos2).encode("cp1250"))
             self.assertEqual(native_evidence(a,b)[1]["matched_bases"],0)
+
+
+    def test_compact_dn_does_not_reuse_wrong_native_reference(self):
+        row=dict(description="Montaż zasuwy kołnierzowej DN50",unit="szt.")
+        self.db.execute("UPDATE entries SET description='Zasuwy kołnierzowe o śr.80 mm',raw_unit='szt.',unit_key='szt',unit_code='020' WHERE id='a'")
+        c=assess(self.db,self.db.execute("SELECT * FROM entries WHERE id='a'").fetchone(),row,{})
+        self.assertTrue(c["dimension_conflict"])
+        self.assertFalse(c["draft_eligible"])
