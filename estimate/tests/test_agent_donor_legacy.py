@@ -109,6 +109,25 @@ def wf5_fixture(root, *, effective=False, bad_base=False):
     return p,o
 
 
+def rewrite_wf5(p, o, before, after):
+    """Refresh synthetic observations from the modified original."""
+    from estimate.agent_donor_legacy import source_position
+    data=p.read_bytes()
+    assert before in data
+    p.write_bytes(data.replace(before,after,1))
+    o['source_sha256']=digest(p.read_bytes())
+    pos,links,masters=source_position(p.read_bytes(),'10')
+    o['rms']=[]
+    o['link_evidence']=[]
+    for ref,raw in links:
+        m=masters[ref]
+        o['rms'].append(dict(rms_ref=ref,type=m['ty'],resource_name=m['na'],
+            resource_id=m['id'],resource_unit=m['jm'],norm_nz=raw['nz'],
+            np=raw['np'],amount_il=raw['il']))
+        o['link_evidence'].append(dict(rms_ref=ref,line=1,
+            fields=[[k,v] for k,v in raw.items() if k in ('id','nz','np','op','ij','il')]))
+
+
 class Wf5Tests(unittest.TestCase):
     def test_native_percent_topology_and_identity(self):
         from estimate.agent_donor_legacy import absolute_identity
@@ -140,6 +159,63 @@ class Wf5Tests(unittest.TestCase):
             p,o=wf5_fixture(Path(tmp))
             o['link_evidence'][0]['fields'][0][1]='999'
             with self.assertRaisesRegex(ValueError,'topology mismatch'):normalize(p,o)
+
+    def test_v4_display_projection_and_original_witness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p,o=wf5_fixture(Path(tmp))
+            for r in o['rms']:
+                for k in ('resource_name','resource_id','norm_nz'):
+                    r[k]=r[k].strip()
+            self.assertEqual(normalize(p,o)['resources'][0]['unit_norm'],'2')
+            o['rms'][0]['norm_nz']='2\t0\t3'
+            with self.assertRaisesRegex(ValueError,'Database/source link mismatch'):
+                normalize(p,o)
+
+    def test_explicit_native_custom_material_has_no_invented_code(self):
+        from estimate.agent_donor_legacy import absolute_identity
+        with tempfile.TemporaryDirectory() as tmp:
+            p,o=wf5_fixture(Path(tmp))
+            rewrite_wf5(p,o,b'id=1\t2\t\r\n',b'id=\t3\t\r\n')
+            o['rms'][0]['resource_id']='3' # historical indexed projection
+            item=absolute_identity(p,o,'5')
+            self.assertEqual(item['resource_id'],'\t3')
+            self.assertEqual(item['resource_id_status'],'NATIVE_CUSTOM_NO_CATALOG_CODE')
+            self.assertEqual(normalize(p,o)['resources'][0]['resource_id'],'\t3')
+
+    def test_bounded_decimal_formula_and_reconciliation(self):
+        from estimate.agent_donor_wf5 import expression_value
+        from decimal import Decimal
+        self.assertEqual(expression_value('0,0993+28*0,0096'),Decimal('0.3681'))
+        for expression in ('1/2','1-2','1+__import__','1+2*','1+'+'2+'*20+'3'):
+            with self.assertRaises(ValueError):expression_value(expression)
+        with tempfile.TemporaryDirectory() as tmp:
+            p,o=wf5_fixture(Path(tmp))
+            rewrite_wf5(p,o,b'nz=2\t0\t2\t',b'nz=2\t0\t1+1\t')
+            with self.assertRaisesRegex(ValueError,'explicit scenario'):normalize(p,o)
+            r=normalize(p,o,allow_effective_norms=True)
+            self.assertEqual(r['resources'][0]['unit_norm'],'2')
+            self.assertEqual(r['resources'][0]['source_norm_expression'],'1+1')
+            rewrite_wf5(p,o,b'nz=2\t0\t1+1\t',b'nz=2\t0\t3+1\t')
+            with self.assertRaisesRegex(ValueError,'expression does not reconcile'):
+                normalize(p,o,allow_effective_norms=True)
+
+    def test_percent_amount_rounding_is_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p,o=wf5_fixture(Path(tmp))
+            rewrite_wf5(p,o,b'ij=1\t3\r\n',b'ij=1\t3,001\r\n')
+            self.assertEqual(normalize(p,o)['resources'][1]['base_refs'],['5'])
+            rewrite_wf5(p,o,b'ij=1\t3,001\r\n',b'ij=1\t3,02\r\n')
+            with self.assertRaisesRegex(ValueError,'Percentage amount/ij mismatch'):normalize(p,o)
+
+    def test_fixed_material_is_not_a_unit_norm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p,o=wf5_fixture(Path(tmp))
+            rewrite_wf5(p,o,b'nz=2\t0\t2\t',b'nz=2\t1\t2\t')
+            rewrite_wf5(p,o,b'il=6\r\nij=2\t2\r\n',b'il=2\r\nij=0,666666666667\t2\r\n')
+            with self.assertRaisesRegex(ValueError,'fixed wf=5 norm'):normalize(p,o)
+            item=normalize(p,o,fixed_materials=True)['resources'][0]
+            self.assertEqual(item['historical_fixed_total'],'2')
+            self.assertNotIn('unit_norm',item)
 
 
 if __name__ == '__main__':
