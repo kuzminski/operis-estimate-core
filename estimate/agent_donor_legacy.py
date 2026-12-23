@@ -141,7 +141,10 @@ def absolute_identity(source, observation, ref, *, material_only=False):
         raise ValueError('Original ATH SHA mismatch')
     pos, links, masters, version = source_position(data, observation['position_id'],with_version=True)
     pd = pos.get('pd', '').split('\t')
-    if (len(pd) != 7 or key(dict(catalog_type=pd[1], catalog_no=pd[3], position_no=pd[4])) != key(observation)
+    if version=='5':
+        from estimate.agent_donor_wf5 import verify_position
+        verify_position(pos,observation)
+    elif (len(pd) != 7 or key(dict(catalog_type=pd[1], catalog_no=pd[3], position_no=pd[4])) != key(observation)
         or pd[0] != observation['publisher'] or pos.get('jm') != observation['unit_raw']
         or pos.get('na') != observation['description'] or pos.get('ob') != observation['quantity']):
         raise ValueError('Database/source position mismatch')
