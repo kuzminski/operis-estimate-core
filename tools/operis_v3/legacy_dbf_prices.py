@@ -97,7 +97,7 @@ def specification(name,candidate,context=""):
     n=norm(name);c=norm(candidate)
     # Material-specific constraints for the principal commodity. A generic
     # shape or coincident dimension is not enough (e.g. masonry vs iron fitting).
-    if a in ("fitting","stub","sleeve","gate","valve","connector","tee","elbow","reducer","adapter") and "zeliw" in n and "zeliw" not in c:
+    if a in ("fitting","stub","sleeve","gate","valve","connector","tee","elbow","reducer","adapter","coupler") and "zeliw" in n and "zeliw" not in c:
         return None
     if a=="gasket" and "gumow" in n and "gumow" not in c and "epdm" not in c:
         return None

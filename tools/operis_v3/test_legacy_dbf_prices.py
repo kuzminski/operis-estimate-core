@@ -48,6 +48,22 @@ class LegacyDBFTests(unittest.TestCase):
         self.assertIsNone(specification("zgrzewarka do zgrzewania elektrooporowego kształtek PE","Zgrzewarka do folii - kpl."))
         self.assertIsNotNone(specification("agregat prądotwórczy","Zespół prądotwórczy trójfazowy, przewoźny 5 kVA"))
 
+    def test_cast_iron_coupler_material_survives_head_refinement(self):
+        compatible="Mufa żeliwna fi 80 mm"
+        incompatible=("Mufa PVC fi 80 mm","Mufa PE fi 80 mm","Mufa fi 80 mm")
+        for material in ("kształtki żeliwne - mufa fi 80 mm","Mufa żeliwna fi 80 mm"):
+            with self.subTest(material=material):
+                self.assertIsNotNone(specification(material,compatible))
+                for wrong in incompatible:
+                    self.assertIsNone(specification(material,wrong))
+                master=dict(ty="M\t0",id="100\t2\t",jm="szt.\t020",na=material+"\t0\t")
+                row=dict(table="CM",type="M",unit_code="020",code="100",price="12.34")
+                rejected=[dict(row,name=wrong,locator="wrong"+str(i)) for i,wrong in enumerate(incompatible)]
+                self.assertEqual(candidates(master,rejected,"ZP"),dict(status="NO_MATCH",candidates=[]))
+                result=candidates(master,rejected+[dict(row,name=compatible,locator="iron")],"ZP")
+                self.assertEqual([x["locator"] for x in result["candidates"]],["iron"])
+        self.assertIsNotNone(specification("Mufa PVC fi 80 mm","Mufa PVC fi 80 mm"))
+
     def test_actual_material_identity_conflicts(self):
         self.assertIsNone(specification('kształtki żeliwne "F" fi 80 mm',"Kształtka silikatowa 80 mm"))
         self.assertIsNone(specification("obudowy żeliwne do zasuw fi 80 mm","Obudowa bezpieczników 80"))
