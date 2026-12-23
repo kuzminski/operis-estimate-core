@@ -45,6 +45,11 @@ working estimates. Do not require manual approval of routine variants.
    draft. Use explicit variant choices and keep the provenance report. Do not
    label this as native restoration or an approved catalogue norm. See
    docs/AGENT_DONOR_V2.md and docs/AGENT_TECHNOLOGY_DEFAULTS.md.
+   Original wf=4 and wf=5 donors are supported. For modified wf=5 effective
+   norms, use SCENARIO_ANALOGY with a documented effective_norms_reason;
+   preserve fixed-total and percentage semantics. Native custom materials
+   retain their genuine identity, including an empty code if applicable.
+   See docs/AGENT_WF5_DONORS.md.
    For compound fixed-count material variants, independently verified
    cross-donor substitutions and geometry-bound bedding conversions, use
    docs/AGENT_VARIANTS_AND_KST_BRIDGE.md. Never scale old fixed totals.
