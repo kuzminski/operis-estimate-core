@@ -388,7 +388,7 @@ def donor_packet(job, db, expected_sha, queries=None, limit=8, price_queries=Non
             profile=read(input_path(s,"profile"))
             config=dict(archive_sha256=core.digest(archive),folder=profile["folder"],
                 period_suffix=profile["period_suffix"],queries=read(out/"price-resource-queries.json"))
-        result=packet(verify(rec),target,expected_sha,limit,q,price_archive=archive,price_config=config)
+        result=packet(verify(rec),target,expected_sha,limit,q,price_archive=archive,price_config=config,recipe_context=True)
         verify(rec)
         write(out/"database.json",rec)
         write(out/"donor-packet.json",result)

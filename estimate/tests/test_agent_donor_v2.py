@@ -110,6 +110,53 @@ class DonorV2Tests(unittest.TestCase):
             self.assertIn('RESOURCE_IDENTITY_ONLY_NO_CATALOG_BASIS',row['resource_candidates'][0]['matches'][0]['observation']['review_flags'])
             self.assertEqual(r['qualified_norms'],0)
 
+    def test_document_context_uses_full_rank_and_does_not_authorize_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target = fixture(Path(tmp))
+            extra = ('[POZYCJA]\nid=2\n'
+                     'pd=Synthetic edition\tKNR\t2 0002-01\t2\t0002-01\t\t1\n'
+                     'na=lay water pipe\njm=m\t040\nob=4\n')
+            target.write_bytes(target.read_bytes()+extra.encode('cp1250'))
+            with closing(sqlite3.connect(db)) as con, con:
+                for pos,cat,code,desc,unit in [('20','2','0002-01','lay water pipe','m\t040'),
+                                               ('30','3','0003-01','survey work','kpl.\t001')]:
+                    con.execute('INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                        ('valid',pos,'Synthetic edition','KNR',cat,code,desc,unit,'','1','3'))
+                    con.execute('INSERT INTO position_rms VALUES(?,?,?,?,?,?,?,?,?,?)',
+                        ('valid',pos,'5','R','labor','1','r-g','2\t0\t2','1','6'))
+                    con.execute('INSERT INTO ath_position_context VALUES(?,?,?,?,?)',
+                        ('valid',pos,int(pos),'[]',json.dumps([dict(rms_ref='5',line=12,fields=[])])))
+            sha=digest(db.read_bytes())
+            old=packet(db,target,sha,limit=1)
+            new=packet(db,target,sha,limit=1,recipe_context=True)
+            ctx=new.pop('recipe_context')
+            self.assertEqual(new,old)
+            self.assertEqual(ctx['target_positions'],2)
+            doc=ctx['documents'][0]
+            self.assertEqual(doc['source_pair_id'],'valid')
+            self.assertEqual(doc['exact_identity_matches'],2)
+            self.assertEqual(doc['distinct_donor_positions'],2)
+            self.assertEqual(doc['unmatched_historical_positions'][0]['position_id'],'30')
+            self.assertEqual(ctx['state'],'RETRIEVAL_ONLY_NOT_SCOPE_OR_NORM_APPROVAL')
+            self.assertEqual(new['qualified_norms'],0)
+
+    def test_document_selector_exposes_explicit_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target=fixture(Path(tmp))
+            with closing(sqlite3.connect(db)) as con, con:
+                con.execute('INSERT INTO donor_source VALUES(?,?,?)',('z-second','d'*64,'ATH_ONLY_CANDIDATE'))
+                for table in ('positions','position_rms','ath_position_context'):
+                    row=list(con.execute('SELECT * FROM '+table+" WHERE pair_id='valid'").fetchone())
+                    row[0]='z-second'
+                    con.execute('INSERT INTO '+table+' VALUES('+','.join('?' for _ in row)+')',row)
+            sha=digest(db.read_bytes())
+            q={'1':dict(terms=['inst'],reason='Review a coherent historical estimate',source_pair_id='z-second')}
+            self.assertEqual(packet(db,target,sha,1)['rows'][0]['candidates'][0]['observation']['pair_id'],'valid')
+            self.assertEqual(packet(db,target,sha,1,q)['rows'][0]['candidates'][0]['observation']['pair_id'],'z-second')
+            q['1']['source_pair_id']='duplicate1'
+            with self.assertRaisesRegex(ValueError,'not an eligible document'):
+                packet(db,target,sha,1,q)
+
     def test_digest_mismatch_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             db,target=fixture(Path(tmp))

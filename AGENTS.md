@@ -45,6 +45,11 @@ working estimates. Do not require manual approval of routine variants.
    draft. Use explicit variant choices and keep the provenance report. Do not
    label this as native restoration or an approved catalogue norm. See
    docs/AGENT_DONOR_V2.md and docs/AGENT_TECHNOLOGY_DEFAULTS.md.
+   Inspect recipe_context in every workspace donor-packet: use coherent
+   historical documents to guide variant selection and scope review, not as
+   a substitute for source BOQ quantities or authorization. If a useful
+   observation is outside the shortlist, use source_pair_id with targeted
+   search terms. See docs/AGENT_HISTORICAL_RECIPES.md.
    Original wf=4 and wf=5 donors are supported. For modified wf=5 effective
    norms, use SCENARIO_ANALOGY with a documented effective_norms_reason;
    preserve fixed-total and percentage semantics. Native custom materials
