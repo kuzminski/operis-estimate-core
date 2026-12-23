@@ -52,6 +52,11 @@ working estimates. Do not require manual approval of routine variants.
    verified physical resource identities and explicitly justified unit
    norms. Do not invent catalogue norms or use unverified resource IDs.
    See docs/AGENT_AUTONOMOUS_WORKING_DELIVERY.md.
+   For missing physical resources, use source-bound SEKOCENBUD CM/CS
+   queries with donor-packet --price-queries and select actual price_locator
+   rows in INDIVIDUAL_SCENARIO. See docs/AGENT_SEKOCENBUD_RESOURCES.md.
+   DBF rows witness identity and historical rates, not productivity. Exact
+   selected rows are carried into price choices only after normal authorization.
    Use the isolated KST acquisition queue and hardened V1 converter only
    in a licensed dedicated Windows session; do not attach existing Norma.
 4. For prices, prefer the user-supplied licensed RMS price source. Read legacy
