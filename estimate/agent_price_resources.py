@@ -55,16 +55,20 @@ def packet(target, source, config, limit=8):
         eligible.append((row,ident,words(row['name'])))
     out={}
     for pos,requests in queries.items():
-        require(isinstance(requests,list) and 1<=len(requests)<=8,'Expected 1..8 price resource searches')
+        require(isinstance(requests,list) and 1<=len(requests)<=100,'Expected 1..100 price resource searches')
+        require(len(requests)<=8 or all(isinstance(q,dict) and 'code' in q for q in requests),'More than eight searches requires exact resource codes')
         groups=[]
         for q in requests:
-            require(isinstance(q,dict) and {'description','terms','type','reason'}<=set(q) and set(q)<={'description','terms','type','reason','unit_code'},'Invalid price resource query')
+            require(isinstance(q,dict) and {'description','terms','type','reason'}<=set(q) and set(q)<={'description','terms','type','reason','unit_code','code'},'Invalid price resource query')
             require(q['type'] in ('M','S') and all(isinstance(q[k],str) and q[k].strip() for k in ('description','reason')),'Invalid resource query text/type')
             terms=q['terms']
-            require(isinstance(terms,list) and 1<=len(terms)<=12 and all(isinstance(t,str) and re.fullmatch(r'[a-z]+|\d+(?:[.,]\d+)?|\d+x\d+(?:[.,]\d+)?',t) for t in terms),'Invalid resource search terms')
+            require(isinstance(terms,list) and (1 if 'code' not in q else 0)<=len(terms)<=12 and all(isinstance(t,str) and re.fullmatch(r'[a-z]+|\d+(?:[.,]\d+)?|\d+x\d+(?:[.,]\d+)?',t) for t in terms),'Invalid resource search terms')
+            if 'code' in q:
+                require(isinstance(q['code'],str) and re.fullmatch(r'\d{1,32}',q['code']) and q.get('unit_code') in UNITS,'Exact code query requires explicit supported unit')
             matches=[]
             for row,ident,tokens in eligible:
                 if row['type']!=q['type'] or ('unit_code' in q and row['unit_code']!=q['unit_code']):continue
+                if 'code' in q and row['code']!=q['code']:continue
                 if not all(any(w==t if not t.isalpha() or len(t)<3 else w.startswith(t) for w in tokens) for t in terms):continue
                 spec=specification(q['description'],row['name'])
                 if spec is None or spec['dimension_unconfirmed'] or not ratings_compatible(q['description'],row['name']):continue

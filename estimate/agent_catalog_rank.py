@@ -13,6 +13,9 @@ from estimate import engineering_semantics as semantics
 UNIT_ALIASES = {
     "mb":"m","m.b.":"m","m.b":"m","metr biezacy":"m",
     "zlacz.":"zlacze","zlacz":"zlacze","zlacza":"zlacze",
+    # Same 200 m segment, typography only; never alias to a metre.
+    "200m - 1 prob.":"200m -1 prob.",
+    "odc. 200m":"odc.200m",
 }
 
 def unit_key(value):

@@ -242,6 +242,13 @@ def unit_for(db,row):
         if not result and key=="prob.":
             result=db.execute("SELECT raw_unit,unit_code FROM native_units WHERE unit_key='proba' ORDER BY raw_unit").fetchall()
             basis="NATIVE_DICTIONARY_ABBREVIATION_PROB"
+        if not result and key in ("200m -1 prob.","odc.200m"):
+            # Observed printed unit counts of a 200 m test/segment; retain
+            # original quantity and explicitly display its length in the ATH.
+            # This does not qualify a catalogue basis lacking a native unit.
+            native_key={"200m -1 prob.":"proba","odc.200m":"odc."}[key]
+            result=db.execute("SELECT raw_unit,unit_code FROM native_units WHERE unit_key=? ORDER BY raw_unit",(native_key,)).fetchall()
+            basis="NATIVE_DICTIONARY_200M_COUNT_REVIEW"
     else:
         result=db.execute("SELECT DISTINCT raw_unit,unit_code FROM entries WHERE unit_key=? AND unit_code<>'' ORDER BY raw_unit",(key,)).fetchall()
         basis="CATALOG_INDEX_UNIT"
@@ -249,7 +256,10 @@ def unit_for(db,row):
     if len(codes)!=1 or not re.fullmatch(r"\d{3}",next(iter(codes))):
         return None
     r=next((x for x in result if x["raw_unit"]==row["unit"]),result[0])
-    return dict(raw_unit=r["raw_unit"],unit_code=r["unit_code"],evidence=basis)
+    out=dict(raw_unit=r["raw_unit"],unit_code=r["unit_code"],evidence=basis)
+    if basis=="NATIVE_DICTIONARY_200M_COUNT_REVIEW":
+        out["source_display_unit"]=row["unit"]
+    return out
 
 
 def diameters(text):
@@ -469,11 +479,14 @@ def render_draft(db,review,decisions,title,evidence):
         lines+=["[POZYCJA]",f"id={i}","pd="+x["pd"]]
         if x["pd5"] is not None:
             lines+=["pd5="+x["pd5"]]
-        lines+=["na="+clean_field(row["description"]),f"nu={i}","ob="+q+"\t"+q+"\t\t1",
+        description=row["description"]
+        if u.get("source_display_unit"):
+            description+=" [jedn. przedmiaru: "+u["source_display_unit"]+"]"
+        lines+=["na="+clean_field(description),f"nu={i}","ob="+q+"\t"+q+"\t\t1",
                 "jm="+core.field(u["raw_unit"])+"\t"+u["unit_code"],"",
                 "[PRZEDMIAR]","wo="+q+"\t1\t"+q,""]
         report.append(dict(ath_position=i,row_id=row["id"],page=row["page"],locator=row["locator"],
-            source_position=row["source_position"],description=row["description"],source_description=row["source_description"],source_unit=row["unit"],
+            source_position=row["source_position"],description=description,source_description=row["source_description"],source_unit=row["unit"],
             source_quantity=row["source_quantity"],quantity=row["quantity"],source_basis=row["basis_code"],
             native_unit=u,status=x["status"],candidate=x["candidate"],reason=x["reason"],
             **({"measurement":row["measurement"]} if "measurement" in row else {})))

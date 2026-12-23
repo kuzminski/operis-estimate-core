@@ -11,7 +11,8 @@ import pdfplumber
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from pypdf import PdfReader
-from pypdf.generic import IndirectObject
+from pypdf.generic import IndirectObject, NameObject, NumberObject, FloatObject, NullObject
+import math
 
 from estimate.domain import DomainError, parse_decimal
 
@@ -302,10 +303,34 @@ def parse_xlsx(path, upload_hash):
     return {"items": items, "coverage_issues": coverage_issues}
 
 
+def _static_open_destination(value, reader):
+    """Allow only an inert local page-view destination array, not an action."""
+    if not isinstance(value, (list, tuple)) or len(value) < 2:
+        return False
+    page, mode = value[:2]
+    arity = {"/XYZ": 3, "/Fit": 0, "/FitH": 1, "/FitV": 1,
+             "/FitR": 4, "/FitB": 0, "/FitBH": 1, "/FitBV": 1}
+    if not isinstance(page, IndirectObject) or not isinstance(mode, NameObject):
+        return False
+    if mode not in arity or len(value) != 2 + arity[mode]:
+        return False
+    if not any(p.indirect_reference == page for p in reader.pages):
+        return False
+    for v in value[2:]:
+        if isinstance(v, NullObject):
+            if mode == "/FitR":
+                return False
+        elif not isinstance(v, (NumberObject, FloatObject)) or not math.isfinite(float(v)):
+            return False
+    return True
+
+
 def _active_pdf(reader):
     forbidden = {"/OpenAction", "/AA", "/AcroForm", "/JavaScript", "/JS", "/Launch", "/EmbeddedFiles"}
     visited = set()
-    pending = [(reader.trailer.get("/Root", {}), 0)]
+    root = reader.trailer.get("/Root", {})
+    catalog = root.get_object() if isinstance(root, IndirectObject) else root
+    pending = [(root, 0)]
     while pending:
         value, depth = pending.pop()
         if depth > 30:
@@ -319,7 +344,11 @@ def _active_pdf(reader):
                 return True
             value = value.get_object()
         if isinstance(value, dict):
-            if forbidden.intersection(value.keys()):
+            blocked = forbidden.intersection(value.keys())
+            if (value is catalog and "/OpenAction" in blocked
+                    and _static_open_destination(value.get("/OpenAction"), reader)):
+                blocked.remove("/OpenAction")
+            if blocked:
                 return True
             if str(value.get("/S", "")) in {"/JavaScript", "/Launch", "/SubmitForm", "/ImportData"}:
                 return True

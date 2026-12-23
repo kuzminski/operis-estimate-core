@@ -4,6 +4,9 @@ on:
     paths:
       - 'estimate/agent_donor*.py'
       - 'estimate/agent_technology*.py'
+      - 'estimate/agent_pdf_scenario.py'
+      - 'estimate/agent_price_resources.py'
+      - 'estimate/tests/test_agent_pdf_scenario.py'
       - 'estimate/tests/test_agent_technology*.py'
       - 'estimate/tests/test_agent_donor*.py'
       - 'tools/norma_bridge/**'
@@ -28,3 +31,4 @@ jobs:
       - run: python -m unittest discover -s tools/norma_reuse -p test_ingest_archive.py -v
       - run: python -m unittest discover -s tools/norma_reuse -p test_pdf_rms_reference.py -v
       - run: python -m unittest discover -s tools/norma_reuse -p test_independent_references.py -v
+      - run: python -m unittest -v estimate.tests.test_agent_pdf_scenario

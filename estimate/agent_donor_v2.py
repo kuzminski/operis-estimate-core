@@ -75,6 +75,29 @@ def validate_terms(query, allowed, *, resource=False):
         raise ValueError('Query needs reason and valid optional unit')
 
 
+def validate_resource_query(request):
+    if not isinstance(request,dict):
+        raise ValueError('Invalid resource query')
+    if 'code' not in request:
+        validate_terms(request,{'terms','reason','unit_raw','type'},resource=True)
+        if 'type' in request and request['type'] not in ('R','M','S'):
+            raise ValueError('Invalid resource type')
+        return
+    if (set(request)-{'code','unit_display','reason','type'} or
+            not isinstance(request['code'],str) or not re.fullmatch(r'[0-9A-Za-z_.\/-]{1,64}',request['code']) or
+            request.get('type') not in ('R','M','S','P') or
+            not isinstance(request.get('unit_display'),str) or not request['unit_display'].strip() or
+            not isinstance(request.get('reason'),str) or not request['reason'].strip()):
+        raise ValueError('Invalid exact resource code query')
+    if (request['type']=='P')!=(request['unit_display']=='%'):
+        raise ValueError('Inconsistent percentage query')
+
+
+def display_unit(value):
+    # Only spelling punctuation/case, never scale or diameter conversions.
+    return norm(value.split('\t')[0]).rstrip('.')
+
+
 def validate_queries(queries, rows):
     if not isinstance(queries, dict) or set(queries) - {r['position_id'] for r in rows}:
         raise ValueError('Unknown targeted query position')
@@ -90,12 +113,12 @@ def validate_queries(queries, rows):
             raise ValueError('Empty targeted query')
         if 'resources' in query:
             requests=query['resources']
-            if not isinstance(requests,list) or not 1<=len(requests)<=8:
-                raise ValueError('Expected 1..8 resource queries')
+            if not isinstance(requests,list) or not 1<=len(requests)<=100:
+                raise ValueError('Expected 1..100 resource queries')
+            if len(requests)>8 and not all(isinstance(r,dict) and 'code' in r for r in requests):
+                raise ValueError('More than eight searches requires exact resource codes')
             for request in requests:
-                validate_terms(request,{'terms','reason','unit_raw','type'},resource=True)
-                if 'type' in request and request['type'] not in ('R','M','S'):
-                    raise ValueError('Invalid resource type')
+                validate_resource_query(request)
 
 
 def resource_tokens(name):
@@ -115,17 +138,25 @@ def resource_candidates(request, usable, limit):
     for d in sorted(usable,key=lambda x:(x['pair_id'],x['position_id'])):
         counts=Counter(r['rms_ref'] for r in d['rms'])
         for r in d['rms']:
-            raw_type=r['type']; typ={'R\t0':'R','M\t0':'M','S\t0':'S'}.get(raw_type,raw_type); unit=r['resource_unit']
-            if typ not in ('R','M','S') or not unit or unit.split('\t')[0].strip()=='%' or counts[r['rms_ref']]!=1:
+            raw_type=r['type']; typ={'R\t0':'R','M\t0':'M','S\t0':'S','M\t1':'P'}.get(raw_type,raw_type); unit=r['resource_unit']
+            if typ not in ('R','M','S','P') or not unit or counts[r['rms_ref']]!=1:
+                continue
+            if (typ=='P')!=(display_unit(unit)=='%'):
                 continue
             if 'type' in request and request['type']!=typ:
                 continue
             if 'unit_raw' in request and request['unit_raw']!=unit:
                 continue
-            words=resource_tokens(r['resource_name'])
-            if not all(any(w==term if term.isdecimal() or len(term)==2 else w.startswith(term) for w in words) for term in request['terms']):
-                continue
             name=r['resource_name']; rid=r['resource_id']
+            if 'code' in request:
+                if not rid or rid.split('\t')[0]!=request['code'] or display_unit(unit)!=display_unit(request['unit_display']):
+                    continue
+            else:
+                if typ=='P':
+                    continue
+                words=resource_tokens(name)
+                if not all(any(w==term if term.isdecimal() or len(term)==2 else w.startswith(term) for w in words) for term in request['terms']):
+                    continue
             if raw_type!=typ and name and rid and name.endswith('\t') and rid.endswith('\t'):
                 name=name[:-1];rid=rid[:-1]
             identity=(typ,name,rid,unit)

@@ -97,3 +97,13 @@ This is structural coverage only, not a validated cost estimate or an
 independent benchmark. The dictionary provides the native code for the one
 otherwise missing unit abbreviation. No real operational PDF export was
 performed without documented authorization.
+
+## Real Norma PDF intake
+A root OpenAction that is only a local page destination array (for example
+[page /XYZ null null null]) is a passive view setting. The importer permits
+only that exact validated local form; active action dictionaries, scripts,
+forms, embedded files and additional actions still fail closed.
+Known printed 200 m test/segment count labels can be represented with the
+native dictionary count unit, unchanged quantity and original displayed unit
+in the ATH description and report. This does not qualify an otherwise
+unsupported catalogue basis, nor convert the measured count to metres.

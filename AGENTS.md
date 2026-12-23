@@ -66,6 +66,9 @@ working estimates. Do not require manual approval of routine variants.
    private evidence packet described in docs/AGENT_PDF_RMS_REFERENCE.md.
    Reuse only independently identified resources and justified scenario norms;
    printed effective norms and percentage/fixed totals need review.
+   Prefer the match → queries → review → compile bridge in
+   docs/AGENT_PDF_SCENARIO_BRIDGE.md for explicit agent choices and actual
+   apply-donors integration. Do not repeat manual transcription of RMS.
    For missing physical resources, use source-bound SEKOCENBUD CM/CS
    queries with donor-packet --price-queries and select actual price_locator
    rows in INDIVIDUAL_SCENARIO. See docs/AGENT_SEKOCENBUD_RESOURCES.md.
