@@ -464,9 +464,22 @@ def resolve_prices(job, decisions, authorization=None):
     with revision(job,"rates") as (s,out):
         copy_input(decisions,out/"price-choices.json")
         copy_input(authorization or input_path(s,"authorization"),out/"authorization.json")
+        decision_path=out/"price-choices.json"
+        if "donor" in s["active"]:
+            from estimate.agent_price_resources import carried_price_choices
+            packet=read(artifact(s,"price_packet","price-packet.json"))
+            donor=read(artifact(s,"donor","donor-report.json"))
+            if any(r.get("identity_provenance",{}).get("source")=="SEKOCENBUD_DBF" for t in donor["trace"] for r in t["resources"]):
+                decisions=read(decision_path)
+                carried=carried_price_choices(donor,packet,read(out/"authorization.json"))
+                added={k:v for k,v in carried.items() if k not in decisions["choices"]}
+                effective=dict(decisions,choices={**added,**decisions["choices"]})
+                decision_path=out/"effective-price-choices.json"
+                write(decision_path,effective)
+                write(out/"carried-prices.json",dict(refs=sorted(added),production_approved=False))
         native_tool("agent_price_workflow.py","resolve","--ath",pricing_target(s),
             "--archive",input_path(s,"archive"),"--packet",artifact(s,"price_packet","price-packet.json"),
-            "--authorization",out/"authorization.json","--decisions",out/"price-choices.json",
+            "--authorization",out/"authorization.json","--decisions",decision_path,
             "--book",out/"price-book.json","--library",out/"rates.json","--report",out/"price-report.json")
 
 
