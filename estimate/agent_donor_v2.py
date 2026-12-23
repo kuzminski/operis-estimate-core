@@ -63,11 +63,11 @@ def targeted_terms(query, donor):
     return all(any(w == term if term.isdecimal() else w.startswith(term) for w in words) for term in query['terms'])
 
 
-def validate_terms(query, allowed):
+def validate_terms(query, allowed, *, resource=False):
     if not isinstance(query, dict) or set(query)-allowed:
         raise ValueError('Invalid targeted query')
     terms=query.get('terms')
-    if not isinstance(terms,list) or not 1<=len(terms)<=8 or any(not isinstance(t,str) or not re.fullmatch(r'[^\W_]+',t) or t!=t.casefold() or (not t.isdecimal() and len(t)<3) for t in terms):
+    if not isinstance(terms,list) or not 1<=len(terms)<=8 or any(not isinstance(t,str) or not re.fullmatch(r'[^\W_]+',t) or t!=t.casefold() or (not t.isdecimal() and len(t)<(2 if resource else 3)) for t in terms):
         raise ValueError('Invalid targeted terms')
     if not isinstance(query.get('reason'),str) or not query['reason'].strip() or ('unit_raw' in query and not isinstance(query['unit_raw'],str)):
         raise ValueError('Query needs reason and valid optional unit')
@@ -89,9 +89,16 @@ def validate_queries(queries, rows):
             if not isinstance(requests,list) or not 1<=len(requests)<=8:
                 raise ValueError('Expected 1..8 resource queries')
             for request in requests:
-                validate_terms(request,{'terms','reason','unit_raw','type'})
+                validate_terms(request,{'terms','reason','unit_raw','type'},resource=True)
                 if 'type' in request and request['type'] not in ('R','M','S'):
                     raise ValueError('Invalid resource type')
+
+
+def resource_tokens(name):
+    words=tokens(name)
+    # Retain original tokens and split letter/digit boundaries for compact
+    # historical spellings (DN50, 5x10mm2). This is retrieval, not validation.
+    return words | {part for w in words for part in re.findall(r'\d+|[^\W\d_]+',w)}
 
 
 def resource_candidates(request, usable, limit):
@@ -111,8 +118,8 @@ def resource_candidates(request, usable, limit):
                 continue
             if 'unit_raw' in request and request['unit_raw']!=unit:
                 continue
-            words=tokens(r['resource_name'])
-            if not all(any(w==term if term.isdecimal() else w.startswith(term) for w in words) for term in request['terms']):
+            words=resource_tokens(r['resource_name'])
+            if not all(any(w==term if term.isdecimal() or len(term)==2 else w.startswith(term) for w in words) for term in request['terms']):
                 continue
             identity=(typ,r['resource_name'],r['resource_id'],unit)
             if identity not in matches:
