@@ -62,6 +62,10 @@ working estimates. Do not require manual approval of routine variants.
    verified physical resource identities and explicitly justified unit
    norms. Do not invent catalogue norms or use unverified resource IDs.
    See docs/AGENT_AUTONOMOUS_WORKING_DELIVERY.md.
+   If paired detailed Norma PDFs exist but the ATH lacks RMS, use the
+   private evidence packet described in docs/AGENT_PDF_RMS_REFERENCE.md.
+   Reuse only independently identified resources and justified scenario norms;
+   printed effective norms and percentage/fixed totals need review.
    For missing physical resources, use source-bound SEKOCENBUD CM/CS
    queries with donor-packet --price-queries and select actual price_locator
    rows in INDIVIDUAL_SCENARIO. See docs/AGENT_SEKOCENBUD_RESOURCES.md.
@@ -82,6 +86,9 @@ working estimates. Do not require manual approval of routine variants.
    technology rules. A unique candidate within the packet is not approval.
    Missing or conflicting resource prices require an exception or a
    documented supplier quote, not an implicit zero or fabricated price.
+   When a BOQ contains printed aggregate R/M/S, use the independent comparison
+   in docs/AGENT_INDEPENDENT_REFERENCES.md for missing or added resources.
+   Supplier offers can be extracted there as dated review observations only.
 5. After apply-donors, prefer finish-working for the first working valuation.
    It carries only explicit evidence-backed donor scope declarations and
    authorized rates, and emits completion-queue.json. Resolve remaining
