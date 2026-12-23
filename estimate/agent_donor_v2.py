@@ -55,7 +55,7 @@ def key(row):
 
 def targeted_terms(query, donor):
     """Explicit agent search terms; prefix matching for inflected words, exact digits."""
-    if query is None:
+    if query is None or 'terms' not in query:
         return False
     if query.get('unit_raw') is not None and donor['unit_raw'] != query['unit_raw']:
         return False
@@ -63,18 +63,63 @@ def targeted_terms(query, donor):
     return all(any(w == term if term.isdecimal() else w.startswith(term) for w in words) for term in query['terms'])
 
 
+def validate_terms(query, allowed):
+    if not isinstance(query, dict) or set(query)-allowed:
+        raise ValueError('Invalid targeted query')
+    terms=query.get('terms')
+    if not isinstance(terms,list) or not 1<=len(terms)<=8 or any(not isinstance(t,str) or not re.fullmatch(r'[^\W_]+',t) or t!=t.casefold() or (not t.isdecimal() and len(t)<3) for t in terms):
+        raise ValueError('Invalid targeted terms')
+    if not isinstance(query.get('reason'),str) or not query['reason'].strip() or ('unit_raw' in query and not isinstance(query['unit_raw'],str)):
+        raise ValueError('Query needs reason and valid optional unit')
+
+
 def validate_queries(queries, rows):
     if not isinstance(queries, dict) or set(queries) - {r['position_id'] for r in rows}:
         raise ValueError('Unknown targeted query position')
     for query in queries.values():
-        if not isinstance(query, dict) or set(query)-{'terms','reason','unit_raw'}:
+        if not isinstance(query,dict) or set(query)-{'terms','reason','unit_raw','resources'}:
             raise ValueError('Invalid targeted query')
-        terms=query.get('terms')
-        if not isinstance(terms,list) or not 1<=len(terms)<=8 or any(not isinstance(t,str) or not re.fullmatch(r'[^\W_]+',t) or t!=t.casefold() or (not t.isdecimal() and len(t)<3) for t in terms):
-            raise ValueError('Invalid targeted terms')
-        if not isinstance(query.get('reason'),str) or not query['reason'].strip() or ('unit_raw' in query and not isinstance(query['unit_raw'],str)):
-            raise ValueError('Query needs reason and valid optional unit')
+        position_query={k:v for k,v in query.items() if k!='resources'}
+        if position_query:
+            validate_terms(position_query,{'terms','reason','unit_raw'})
+        elif 'resources' not in query:
+            raise ValueError('Empty targeted query')
+        if 'resources' in query:
+            requests=query['resources']
+            if not isinstance(requests,list) or not 1<=len(requests)<=8:
+                raise ValueError('Expected 1..8 resource queries')
+            for request in requests:
+                validate_terms(request,{'terms','reason','unit_raw','type'})
+                if 'type' in request and request['type'] not in ('R','M','S'):
+                    raise ValueError('Invalid resource type')
 
+
+def resource_candidates(request, usable, limit):
+    """Match all terms on a single absolute resource, not a whole operation.
+
+    Deduplicate identities within each independent bounded query. Keep
+    source observations so application can reopen and verify the actual ATH.
+    """
+    matches={}
+    for d in sorted(usable,key=lambda x:(x['pair_id'],x['position_id'])):
+        counts=Counter(r['rms_ref'] for r in d['rms'])
+        for r in d['rms']:
+            typ=r['type']; unit=r['resource_unit']
+            if typ not in ('R','M','S') or not unit or unit.split('\t')[0].strip()=='%' or counts[r['rms_ref']]!=1:
+                continue
+            if 'type' in request and request['type']!=typ:
+                continue
+            if 'unit_raw' in request and request['unit_raw']!=unit:
+                continue
+            words=tokens(r['resource_name'])
+            if not all(any(w==term if term.isdecimal() else w.startswith(term) for w in words) for term in request['terms']):
+                continue
+            identity=(typ,r['resource_name'],r['resource_id'],unit)
+            if identity not in matches:
+                matches[identity]=dict(observation=d,rms_ref=r['rms_ref'])
+    ordered=sorted(matches.items(),key=lambda x:tuple(v or '' for v in x[0]))
+    return dict(query=request,unique_identity_count=len(ordered),
+                matches=[v for _,v in ordered[:limit]])
 
 def packet(db, target, expected_sha, limit=8, queries=None):
     if not 1 <= limit <= 50:
@@ -147,6 +192,8 @@ def packet(db, target, expected_sha, limit=8, queries=None):
         t['exact_identity_count'] = sum(x[3] == 'EXACT_ID_EDITION_UNIT' for x in ranked)
         t['exact_basis_count'] = sum(x[3] in ('EXACT_ID_EDITION_UNIT','EXACT_ID_REVIEW') for x in ranked)
         t['candidates'] = [dict(tier=x[3], observation=x[4]) for x in ranked[:limit]]
+        if query and 'resources' in query:
+            t['resource_candidates']=[resource_candidates(r,usable,limit) for r in query['resources']]
     missing = [t for t in rows if not t['existing_rms']]
     result=dict(schema='operis.donor-candidates.v1', database_sha256=expected_sha.lower(),
                 target_sha256=digest(data), historical_sources=len(eligible), candidate_positions=len(usable),
