@@ -107,6 +107,8 @@ def deliver(source, donor_report, selection, library, scope, profile, out):
     with (out/result['full_handoff']).open('xb') as f:f.write(data)
     if sha(out/result['full_handoff'])!=source_sha:raise ValueError('ATH copy changed')
     write(out/'scenario-pricing.json',calc)
+    write(out/'scenario-book.json',book)
+    result['scenario_book_sha256']=sha(out/'scenario-book.json')
     write(out/'scenario-price-matches.json',prices)
     with (out/'scenario-valuation.csv').open('x',encoding='utf-8-sig',newline='') as f:
         w=csv.writer(f,delimiter=';'); w.writerow(['position_id','source_locator','description','quantity','unit','status','scenario_net','origin','issues'])
