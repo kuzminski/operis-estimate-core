@@ -77,7 +77,12 @@ working estimates. Do not require manual approval of routine variants.
    technology rules. A unique candidate within the packet is not approval.
    Missing or conflicting resource prices require an exception or a
    documented supplier quote, not an implicit zero or fabricated price.
-5. After apply-donors, run price-packet and resolve-prices against the active
+5. After apply-donors, prefer finish-working for the first working valuation.
+   It carries only explicit evidence-backed donor scope declarations and
+   authorized rates, and emits completion-queue.json. Resolve remaining
+   shared-rate, scope and RMS blockers in impact order. See
+   docs/AGENT_WORKING_COMPLETION.md. For explicit stage control, run
+   price-packet and resolve-prices against the active
    donor ATH, then use its scope.template.json and deliver. Record complete
    scenario scope only after review; explicit completion reason is required
    for an earlier incomplete donor. Scenario totals belong in JSON/CSV,

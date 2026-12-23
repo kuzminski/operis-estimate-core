@@ -339,32 +339,86 @@ class WorkspaceTests(unittest.TestCase):
         cp=self.p/"dbf-choice.json";ws.write(cp,choices)
         ws.apply_donors(self.job,cp,donors)
         self.assertEqual(ws.read(self.get("donor","donor-report.json"))["rms_positions"],1)
-        ws.price_packet(self.job)
+        # No second manual material price or scope choice is needed after
+        # the explicit donor scope declaration and source authorization.
+        auto=ws.read(self.get("donor","scope.agent.json"))
+        self.assertTrue(auto["positions"]["1"]["scope_complete"])
+        self.assertFalse(auto["positions"]["2"]["scope_complete"])
+        self.assertIn("synthetic BOQ",auto["positions"]["1"]["reason"])
+        ws.finish_working(self.job)
         pp=self.p/"dbf-price.json";ws.write(pp,ws.read(self.get("price_packet","price-choices.template.json")))
-        # No second manual material price choice is needed after source authorization.
-        ws.resolve_prices(self.job,pp)
         carried=ws.read(self.get("rates","carried-prices.json"))
         self.assertEqual(len(carried["refs"]),1)
         effective=ws.read(self.get("rates","effective-price-choices.json"))
         self.assertEqual(effective["choices"][carried["refs"][0]]["locator"],locator)
-        scope=ws.read(self.get("donor","scope.template.json"))
-        scope["positions"]["1"].update(scope_complete=True,reason="synthetic complete operation")
-        sp=self.p/"dbf-scope.json";ws.write(sp,scope)
-        ws.deliver(self.job,sp)
         result=ws.status(self.job)["delivery"]
         self.assertEqual(result["priced_positions"],1)
         self.assertEqual(result["partial_net"],"25.91")
         self.assertIsNone(result["scenario_net"])
         self.assertTrue(ws.status(self.job)["working_handoff"]["mixed_export"])
+        before=ws.status(self.job)
+        self.assertEqual(ws.finish_working(self.job),before)
+        self.assertEqual(before["completion"]["rms_positions"],1)
+        self.assertEqual(before["completion"]["priced_positions"],1)
+        self.assertEqual(before["completion"]["blocked_positions"],1)
+        scope=ws.read(self.get("delivery","scope.json"))
+        scope["positions"]["1"]["reason"]="Updated explicit engineering review"
+        sp=self.p/"dbf-scope.json";ws.write(sp,scope)
+        ws.finish_working(self.job,scope=sp)
         # Explicit defer is authoritative even when the exact DBF row is carried.
         override=ws.read(pp)
         override["choices"][carried["refs"][0]]=dict(defer=True,reason="synthetic deferral")
         op=self.p/"dbf-defer.json";ws.write(op,override)
-        ws.resolve_prices(self.job,op)
+        ws.finish_working(self.job,decisions=op)
         self.assertEqual(ws.read(self.get("rates","carried-prices.json"))["refs"],[])
-        ws.deliver(self.job,sp)
+        self.assertEqual(ws.read(self.get("delivery","scope.json"))["positions"]["1"]["reason"],
+            "Updated explicit engineering review")
         self.assertEqual(ws.status(self.job)["delivery"]["priced_positions"],0)
         self.assertFalse(ws.status(self.job)["working_handoff"]["mixed_export"])
+        queue=ws.read(self.get("delivery","completion-queue.json"))
+        self.assertEqual(queue["counts"]["price_only_blocked_positions"],1)
+        self.assertEqual(queue["shared_rate_tasks"][0]["single_rate_unlock_positions"],["1"])
+        self.assertEqual(ws.finish_working(self.job)["delivery"]["priced_positions"],0)
+
+    def test_completion_queue_prioritizes_shared_rates(self):
+        from estimate.agent_completion import completion_queue, scope_from_trace
+        sha="a"*64
+        entries=[
+            ("1",["MISSING_PRICE:7"],True),
+            ("2",["MISSING_PRICE:7","MISSING_PRICE:8"],True),
+            ("3",["MISSING_PRICE:8","SCENARIO_SCOPE_INCOMPLETE"],True),
+            ("4",["SCENARIO_RMS_MISSING","SCENARIO_SCOPE_INCOMPLETE"],False),
+            ("5",[],True)]
+        calc=dict(source_sha256=sha,rows=[dict(id=i,issues=issues,links=[{}] if rms else [],
+            status="BLOCKED" if issues else "PRICED_TRIAL") for i,issues,rms in entries])
+        delivery=dict(source_sha256=sha,total_positions=5,priced_positions=1,
+            rows=[dict(position_id=i,description="synthetic",quantity="1",unit=["m","040"],
+                source_locator="1:"+i,origin="synthetic",status="REVIEW" if issues else "PRICED_SCENARIO")
+                for i,issues,_ in entries],tasks=[dict(task="REVIEW_SOURCE_SCOPE",source_key="1:4")])
+        packet=dict(source=dict(ath_sha256=sha),queue=[dict(ref=ref,identity={},status="NO_MATCH",
+            candidates=[]) for ref in ("7","8")])
+        q=completion_queue(delivery,calc,packet)
+        self.assertEqual(q["counts"]["price_only_blocked_positions"],2)
+        self.assertEqual(q["counts"]["rms_positions"],4)
+        self.assertEqual(q["shared_rate_tasks"][0]["ref"],"7")
+        self.assertEqual(q["shared_rate_tasks"][0]["single_rate_unlock_positions"],["1"])
+        self.assertEqual(q["shared_rate_tasks"][0]["affected_positions"],["1","2"])
+        self.assertEqual(q["shared_rate_tasks"][1]["single_rate_unlock_positions"],[])
+        self.assertEqual(q["source_scope_tasks"],delivery["tasks"])
+        self.assertEqual(q["position_tasks"][-1]["action"],"RECONSTRUCT_RMS")
+        packet["source"]["ath_sha256"]="b"*64
+        with self.assertRaisesRegex(ValueError,"different ATHs"):
+            completion_queue(delivery,calc,packet)
+        template=dict(restored_sha256=sha,positions={"1":{"scope_complete":False},"2":{"scope_complete":False}})
+        donor=dict(schema="operis.donor-apply.v1",output_sha256=sha,positions=2,prices_included=False,
+            unseeded_positions=["2"],trace=[dict(position_id="1",scope_complete=True,reason="r",
+                scope_evidence="e",review_note="n",resources=[{}])])
+        scope=scope_from_trace(template,donor)
+        self.assertTrue(scope["positions"]["1"]["scope_complete"])
+        self.assertFalse(scope["positions"]["2"]["scope_complete"])
+        self.assertFalse(template["positions"]["1"]["scope_complete"])
+        donor["trace"][0]["scope_evidence"]=""
+        with self.assertRaisesRegex(ValueError,"lacks evidence"):scope_from_trace(template,donor)
 
     def test_reject_git_worktree(self):
         with self.assertRaisesRegex(ValueError,"outside Git"):ws.private(ws.REPO/"private-jobs")
