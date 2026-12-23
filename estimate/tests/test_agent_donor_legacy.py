@@ -218,5 +218,39 @@ class Wf5Tests(unittest.TestCase):
             self.assertNotIn('unit_norm',item)
 
 
+class TypedLegacyTests(unittest.TestCase):
+    def test_typed_wf4_structured_quantity_and_selective_percent_base(self):
+        from estimate.agent_donor_legacy import absolute_identity
+        with tempfile.TemporaryDirectory() as tmp:
+            p,o=fixture(Path(tmp))
+            o['pair_id']='valid'
+            rewrite_wf5(p,o,b'ty=M\nna=material\nid=1',b'ty=M\t0\nna=material\t0\nid=\t0')
+            rewrite_wf5(p,o,b'ob=3\n',b'ob=3\t3\t\t1\n')
+            o['quantity']='3\t3\t\t1'
+            rewrite_wf5(p,o,b'op=0\t0\n',b'op=0\t1\t0\t0\t1\t0\t0\t0\n')
+            rewrite_wf5(p,o,b'[POZYCJA]',b'[RMS ZEST 7]\nty=M\t0\nna=independent\t0\nid=7\t2\njm=szt.\t020\n[POZYCJA]')
+            rewrite_wf5(p,o,b'[RMS 6]',b'[RMS 7]\nnz=1\t0\t1\nnp=0\nwa=30\nil=3\n[RMS 6]')
+            o['rms'][0]['resource_id']='0'
+            with self.assertRaises(ValueError):normalize(p,o)
+            r=normalize(p,o,allow_effective_norms=True)
+            self.assertEqual(r['resources'][-1]['base_refs'],['5'])
+            self.assertEqual(r['resources'][0]['resource_id'],'\t0')
+            self.assertEqual(r['source_format'],'4')
+            self.assertIn('EFFECTIVE_SCENARIO',r['status'])
+            self.assertEqual(absolute_identity(p,o,'5')['resource_id'],'\t0')
+            rewrite_wf5(p,o,b'np=0\nwa=30\nil=3',b'np=0\nwa=30\nil=4')
+            with self.assertRaisesRegex(ValueError,'does not reconcile'):
+                normalize(p,o,allow_effective_norms=True)
+
+    def test_legacy_formula_requires_explicit_scenario(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p,o=fixture(Path(tmp))
+            rewrite_wf5(p,o,b'nz=2\t0\t2\n',b'nz=2\t0\t1+1\n')
+            with self.assertRaises(ValueError):normalize(p,o)
+            r=normalize(p,o,allow_effective_norms=True)
+            self.assertEqual(r['resources'][0]['source_norm_expression'],'1+1')
+
+
+
 if __name__ == '__main__':
     unittest.main()
