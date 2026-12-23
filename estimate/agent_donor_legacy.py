@@ -1,4 +1,4 @@
-"""Normalize a narrow, verified wf=4 RMS observation into a price-free model.
+"""Normalize verified wf=4/wf=5 RMS observations into a price-free model.
 
 This is not a native catalogue restore, a general wf=4 converter or approval.
 """
@@ -22,7 +22,7 @@ def fields(body):
     return dict(pairs)
 
 
-def source_position(data, position_id):
+def source_position(data, position_id, *, with_version=False):
     text = data.decode('cp1250')
     parts = re.split(r'(?m)^(-?)\[([^\]\r\n]+)\][ \t]*\r?$', text)
     masters, matches = {}, []
@@ -35,6 +35,7 @@ def source_position(data, position_id):
             continue
         d = fields(body)
         if name == 'KOSZTORYS ATHENASOFT':
+            if version is not None:raise ValueError('Repeated source header')
             version = d.get('wf')
         elif re.fullmatch(r'RMS ZEST \d+', name):
             ref = name.split()[-1]
@@ -46,16 +47,20 @@ def source_position(data, position_id):
             matches.append(active)
         elif active is not None and re.fullmatch(r'RMS \d+', name):
             active[1].append((name.split()[-1], d))
-    if version != '4' or len(matches) != 1:
-        raise ValueError('Only unique wf=4 positions supported')
-    return (*matches[0], masters)
+    if version not in ('4','5') or len(matches) != 1:
+        raise ValueError('Only unique wf=4/wf=5 positions supported')
+    result=(*matches[0], masters)
+    return (*result,version) if with_version else result
 
 
-def normalize(source, observation, *, fixed_materials=False):
+def normalize(source, observation, *, fixed_materials=False, allow_effective_norms=False):
     data = Path(source).read_bytes()
     if digest(data) != observation['source_sha256']:
         raise ValueError('Original ATH SHA mismatch')
-    pos, links, masters = source_position(data, observation['position_id'])
+    pos, links, masters, version = source_position(data, observation['position_id'],with_version=True)
+    if version=='5':
+        from estimate.agent_donor_wf5 import normalize_wf5
+        return normalize_wf5(pos,links,masters,observation,fixed_materials=fixed_materials,allow_effective_norms=allow_effective_norms)
     pd = pos.get('pd', '').split('\t')
     if len(pd) != 7 or pd[5] or pd[6] != '1' or observation['modifiers']:
         raise ValueError('Modified basis or position')
@@ -134,7 +139,7 @@ def absolute_identity(source, observation, ref, *, material_only=False):
     data = Path(source).read_bytes()
     if digest(data) != observation['source_sha256']:
         raise ValueError('Original ATH SHA mismatch')
-    pos, links, masters = source_position(data, observation['position_id'])
+    pos, links, masters, version = source_position(data, observation['position_id'],with_version=True)
     pd = pos.get('pd', '').split('\t')
     if (len(pd) != 7 or key(dict(catalog_type=pd[1], catalog_no=pd[3], position_no=pd[4])) != key(observation)
         or pd[0] != observation['publisher'] or pos.get('jm') != observation['unit_raw']
@@ -145,6 +150,14 @@ def absolute_identity(source, observation, ref, *, material_only=False):
     if len(linked)!=1 or len(observed)!=1 or ref not in masters:
         raise ValueError('Unique linked material identity required')
     m=masters[ref]; o=observed[0]
+    if version=='5':
+        from estimate.agent_donor_wf5 import canonical_master, verify_link
+        verify_link(ref,linked[0],m,o,observation)
+        ident=canonical_master(m)
+        if ident['type'] not in ('R','M','S'):raise ValueError('Expected absolute RMS, not a percentage resource')
+        if material_only and ident['type']!='M':raise ValueError('Replacement must be a physical material')
+        return dict(ident,source_sha256=observation['source_sha256'],pair_id=observation['pair_id'],
+                    source_position=observation['position_id'],rms_ref=ref,source_format='5')
     if m.get('ty') not in ('R','M','S') or m.get('jm','').startswith('%\t'):
         raise ValueError('Expected absolute RMS, not a percentage resource')
     if material_only and m['ty']!='M':
