@@ -95,6 +95,22 @@ def inspect(data):
     return masters, positions, seen_ids
 
 
+def resource_observation(t,pair_id,position,ref):
+    """Resolve only a resource explicitly present in the bound packet."""
+    hits={}
+    for c in t['candidates']:
+        o=c['observation']
+        if o['pair_id']==pair_id and o['position_id']==position and any(r['rms_ref']==ref for r in o['rms']):
+            hits[(pair_id,position)]=o
+    for group in t.get('resource_candidates',[]):
+        for c in group['matches']:
+            o=c['observation']
+            if o['pair_id']==pair_id and o['position_id']==position and c['rms_ref']==ref:
+                hits[(pair_id,position)]=o
+    require(len(hits)==1,'Unknown resource candidate')
+    return next(iter(hits.values()))
+
+
 def individual_resources(choice,t,paths):
     """Agent-authored norms, independently verified physical identities.
 
@@ -106,9 +122,8 @@ def individual_resources(choice,t,paths):
     resources=[]; identities=set()
     for i,spec in enumerate(specs,1):
         require(isinstance(spec,dict) and set(spec)=={'pair_id','donor_position','rms_ref','unit_norm','calculation','evidence'},'Invalid individual resource fields')
-        hits=[c['observation'] for c in t['candidates'] if c['observation']['pair_id']==spec['pair_id'] and c['observation']['position_id']==spec['donor_position']]
-        require(len(hits)==1,'Unknown individual resource candidate')
-        o=hits[0]; require(paths[o['source_sha256']],'Original resource donor not available')
+        o=resource_observation(t,spec['pair_id'],spec['donor_position'],spec['rms_ref'])
+        require(paths[o['source_sha256']],'Original resource donor not available')
         identity=absolute_identity(paths[o['source_sha256']][0],o,spec['rms_ref'])
         norm=number(spec['unit_norm'])
         require(norm>0 and norm.as_tuple().exponent>=-12,'Invalid individual unit norm')
@@ -224,9 +239,8 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                     if res['ref'] in replacements:
                         replacement=replacements[res['ref']]
                         clean(replacement['evidence'])
-                        hits=[x['observation'] for x in t['candidates'] if x['observation']['pair_id']==replacement['pair_id'] and x['observation']['position_id']==replacement['donor_position']]
-                        require(len(hits)==1,'Unknown replacement candidate')
-                        other=hits[0]; require(paths[other['source_sha256']],'Original replacement donor not available')
+                        other=resource_observation(t,replacement['pair_id'],replacement['donor_position'],replacement['rms_ref'])
+                        require(paths[other['source_sha256']],'Original replacement donor not available')
                         identity=material_identity(paths[other['source_sha256']][0],other,replacement['rms_ref'])
                         require(identity['unit_raw']==res['unit_raw'],'Replacement unit mismatch')
                         require((identity['name'],identity['resource_id'])!=(res['name'],res['resource_id']),'Unchanged replacement identity')
