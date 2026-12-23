@@ -207,7 +207,7 @@ def candidates(master,rows,region,limit=8,context=""):
     q=tokens(name); ranked=[]
     for x in rows:
         if x["type"]!=kind or x["unit_code"]!=unit:continue
-        exact=x["table"] in ("CM","CS") and x["code"]==code
+        exact=bool(code) and x["table"] in ("CM","CS") and x["code"]==code
         spec=specification(name,x["name"],context)
         if spec is None:continue
         c=tokens(x["name"])
