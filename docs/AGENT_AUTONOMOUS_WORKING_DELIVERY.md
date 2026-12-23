@@ -49,6 +49,36 @@ reviewed the full operation. Do not copy donor prices. Use targeted
 retrieval to locate resources, including resources from different donors.
 If a needed identity is absent, retain the exception.
 
+### Independent resource retrieval (V8)
+
+A donor query may also contain a list of independent absolute resource
+requests (up to eight per target position). This avoids losing a needed
+material or equipment identity when an unrelated whole-position candidate
+occupies the bounded list. Example, with illustrative query terms:
+
+    {"25":{"resources":[
+      {"terms":["izol"],"type":"M","reason":"Find insulation materials"},
+      {"terms":["robociz"],"type":"R","reason":"Find labor identity"}
+    ]}}
+
+Pass this JSON to the existing workspace donor-packet --queries option.
+An optional top-level terms/reason/unit_raw position query can coexist with
+resources. Each resource query has its own optional type (R/M/S) and
+unit_raw (raw resource unit, not operation unit). All terms must match the
+same resource name; numeric tokens are exact, other tokens are prefixes.
+The results are grouped by request, deduplicated by resource identity,
+and independently bounded by --limit. unique_identity_count is counted
+before truncation. Percentage resources and duplicate link references
+are excluded from these groups. A deterministic representative source
+is returned per identity; the original ATH remains mandatory.
+
+Use the returned observation pair_id, position_id and rms_ref in
+INDIVIDUAL_SCENARIO or material_replacements. A resource-only result
+does not authorize copying an entire donor position or any historical
+norm. The application regenerates the bound packet and reopens the
+original source before accepting the identity. Candidate presence is
+not proof of technological suitability or price availability.
+
 ### Delivery
 
     python -m estimate.agent_workspace --job PRIVATE_JOB deliver --scope PRIVATE_SCOPE.json
