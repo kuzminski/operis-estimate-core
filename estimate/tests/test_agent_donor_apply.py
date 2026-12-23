@@ -236,6 +236,29 @@ class ApplyTests(unittest.TestCase):
             spec['rms_ref']='5';spec['evidence']='';p.write_text(json.dumps(d))
             with self.assertRaisesRegex(ValueError,'decision text'):apply(*args)
 
+    def test_individual_resource_only_packet_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target,sha,p,decisions,root=fixture(Path(tmp))
+            target.write_bytes(target.read_bytes().replace(b'1 0001-01\t1\t0001-01',b'2 0002-01\t2\t0002-01').replace(b'na=install\r\n',b'na=unrelated\r\n'))
+            queries={'1':dict(resources=[dict(terms=['material'],type='M',reason='synthetic material lookup')])}
+            saved=packet(db,target,sha,1,queries)
+            self.assertEqual(saved['rows'][0]['candidates'],[])
+            self.assertEqual(saved['rows'][0]['resource_candidates'][0]['matches'][0]['rms_ref'],'5')
+            p.write_text(json.dumps(saved))
+            spec=dict(pair_id='valid',donor_position='10',rms_ref='5',unit_norm='0.75',
+                calculation='1.5 units / 2 work units',evidence='synthetic source quantity')
+            choice=dict(mode='INDIVIDUAL_SCENARIO',scope_complete=False,variant_reviewed=True,
+                reason='individual operation',scope_evidence='synthetic BOQ',review_note='scenario',individual_resources=[spec])
+            d=dict(packet_sha256=digest(p.read_bytes()),target_sha256=digest(target.read_bytes()),choices={'1':choice})
+            decisions.write_text(json.dumps(d))
+            data,r=apply(db,target,sha,p,decisions,root)
+            _,positions,_=inspect(data)
+            self.assertEqual(positions['1']['links'][0][1]['il'],'1,50')
+            self.assertEqual(r['modes'],{'INDIVIDUAL_SCENARIO':1})
+            spec['rms_ref']='6';decisions.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'Unknown resource candidate'):
+                apply(db,target,sha,p,decisions,root)
+
     def test_tampered_packet(self):
         with tempfile.TemporaryDirectory() as tmp:
             args=fixture(Path(tmp)); p=args[3]; d=json.loads(p.read_bytes());d['qualified_norms']=1;p.write_text(json.dumps(d))
