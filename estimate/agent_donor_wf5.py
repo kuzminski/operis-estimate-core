@@ -26,12 +26,31 @@ def canonical_master(m):
     return dict(type=ABSOLUTE.get(typ,typ),name='\t'.join(name[:2]),resource_id='\t'.join(rid[:2]),unit_raw=m['jm'])
 
 
+def indexed_value(raw,indexed):
+    # The V3/V4 importer stored stripped display columns, while the
+    # context ledger retains exact original bytes. Only these two known
+    # representations are allowed; never normalize internal separators.
+    return isinstance(raw,str) and indexed in (raw,raw.strip())
+
+
+def verify_position(pos, observation):
+    pd=pos.get('pd','').split('\t')
+    require(len(pd)==7 and pos.get('id')==observation['position_id'],'Invalid wf=5 position identity')
+    projected=[v.strip() for v in (pos['pd'].strip().split('\t')+['']*7)[:7]]
+    columns=('publisher','catalog_type','catalog_no','position_no')
+    expected=tuple(observation[k] for k in columns)
+    require(expected in (tuple(pd[i] for i in (0,1,3,4)),tuple(projected[i] for i in (0,1,3,4)))
+            and all(indexed_value(pos.get(k),observation[v]) for k,v in
+                    (('jm','unit_raw'),('na','description'),('ob','quantity'))),
+            'Database/source position mismatch')
+    return pd
+
+
 def verify_link(ref, raw, m, observed, observation):
-    require((ref,raw.get('nz'),raw.get('np'),raw.get('il'))==
-            (observed['rms_ref'],observed['norm_nz'],observed['np'],observed['amount_il']),
-            'Database/source link mismatch')
-    require((m.get('ty'),m.get('na'),m.get('id'),m.get('jm'))==
-            (observed['type'],observed['resource_name'],observed['resource_id'],observed['resource_unit']),
+    require(ref==observed['rms_ref'] and all(indexed_value(raw.get(k),observed[v]) for k,v in
+            (('nz','norm_nz'),('np','np'),('il','amount_il'))),'Database/source link mismatch')
+    require(all(indexed_value(m.get(k),observed[v]) for k,v in
+            (('ty','type'),('na','resource_name'),('id','resource_id'),('jm','resource_unit'))),
             'Database/source master mismatch')
     witnesses=[x for x in observation.get('link_evidence',[]) if str(x['rms_ref'])==ref]
     require(len(witnesses)==1,'Unique wf=5 link evidence required')
@@ -43,13 +62,8 @@ def verify_link(ref, raw, m, observed, observation):
 
 def normalize_wf5(pos,links,masters,observation,*,fixed_materials=False,allow_effective_norms=False):
     from estimate.agent_donor_legacy import number
-    from estimate.agent_donor_v2 import key
-    pd=pos.get('pd','').split('\t')
-    require(len(pd)==7 and pd[6] in ('0','1'),'Unsupported wf=5 basis')
-    require(key(dict(catalog_type=pd[1],catalog_no=pd[3],position_no=pd[4]))==key(observation)
-            and pd[0]==observation['publisher'] and pos.get('jm')==observation['unit_raw']
-            and pos.get('na')==observation['description'] and pos.get('ob')==observation['quantity'],
-            'Database/source position mismatch')
+    pd=verify_position(pos,observation)
+    require(pd[6] in ('0','1'),'Unsupported wf=5 basis')
     require(pos.get('op','') in ('',NEUTRAL_OP),'Unsupported wf=5 position flags')
     compound=bool(pd[5] or pd[6]!='1' or observation['modifiers'])
     require(not compound or allow_effective_norms,'Modified basis or position requires explicit effective-norm scenario')
