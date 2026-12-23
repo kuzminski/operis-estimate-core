@@ -49,6 +49,27 @@ Do not enable default mixed export until these checks pass. No native
 acceptance, legal/price-source approval or production readiness is inferred
 from synthetic tests.
 
+## Native observation — Norma STANDARD 5.17.400.5 (2026-12-23)
+
+The controlled D probe differed from the original by exactly two CRLF
+separators (four bytes), before the first RMS section following PRZEDMIAR
+in each of two positions. The owner observed all three positions and all
+six RMS links, including both physical-material links and both percentage
+links, with zero prices retained in the blocked position. A native save
+retained six RMS links. The original lost the first link of each position.
+
+The exporter now emits canonical CRLF and a blank terminating line for
+PRZEDMIAR, preserving measurement formula records and tabs. A regression
+test checks both mixed-position boundaries and multiple measurement lines.
+
+The observed native subtotal is 109.18 PLN rather than the independent
+calculator's 109.19 PLN. The native saved unit price is 54.59 PLN for
+quantity 2; unit-price rounding is a plausible explanation, but this
+single fixture is insufficient to establish the general rounding policy.
+Do not globally change Decimal rounding or simply overwrite the header
+to conceal a mismatch. Native financial parity and reopening the saved
+probe remain open. Mixed-price export remains opt-in.
+
 ## Tests
 
     python -m unittest discover -s tools/operis_v3 -p "test_*.py"
