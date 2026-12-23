@@ -78,6 +78,16 @@ class ApplyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'archive SHA mismatch'):
                 apply(db,target,sha,p,d,root,price_archive=z)
 
+    def test_dbf_rating_constraints(self):
+        from estimate.agent_price_resources import ratings_compatible
+        self.assertTrue(ratings_compatible("Rura DN90 PN16 SDR11","Rura DN90 PN 16 SDR 11"))
+        self.assertFalse(ratings_compatible("Rura DN90 PN16 SDR11","Rura DN90 PN11 SDR16"))
+        self.assertFalse(ratings_compatible("Rura DN90 PN16","Rura DN90 16 mm"))
+        self.assertFalse(ratings_compatible("Rura SN8","Rura SN4"))
+        self.assertFalse(ratings_compatible("Rura PN10 PN16","Rura PN16"))
+        self.assertTrue(ratings_compatible("Rura DN90","Rura DN90 PN16"))
+        self.assertTrue(ratings_compatible("Rura SDR13,6","Rura SDR13.60"))
+
     def test_quantity_and_percent_topology(self):
         with tempfile.TemporaryDirectory() as tmp:
             args=fixture(Path(tmp)); data,r=apply(*args); masters,positions,_=inspect(data)
