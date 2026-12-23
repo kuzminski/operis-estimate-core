@@ -136,6 +136,12 @@ def cohort(parameter, target, donor):
     return True
 
 
+def evidence_group(row):
+    # A declared family of complementary disciplines is one independent
+    # project, not multiple votes. Undeclared sources keep SHA-based voting.
+    return ('family',row['source_family']) if row.get('source_family') else ('sha',row['source_sha256'])
+
+
 def resolve_one(text, parameter, observations, proxies=(), context_text=''):
     explicit = extract(text).get(parameter, [])
     if explicit:
@@ -155,7 +161,7 @@ def resolve_one(text, parameter, observations, proxies=(), context_text=''):
     if parameter=='bedding_plan_width_m':
         for row in proxies:
             if cohort(parameter,comparison_text,row['description']):
-                by_document[row['source_sha256']].append(([row['value']],row))
+                by_document[evidence_group(row)].append(([row['value']],row))
     else:
         for row in observations:
             if row.get('unit_raw','').split('\t')[0] not in ('m2','m3'):
@@ -163,19 +169,21 @@ def resolve_one(text, parameter, observations, proxies=(), context_text=''):
             if cohort(parameter,comparison_text,row['description']):
                 values = extract(row['description']).get(parameter,[])
                 if values:
-                    by_document[row['source_sha256']].append((values,row))
+                    by_document[evidence_group(row)].append((values,row))
     votes = Counter()
     evidence = []
-    for sha, rows in sorted(by_document.items()):
+    for (group_type, group_id), rows in sorted(by_document.items()):
+        provenance=(dict(source_family=group_id,source_sha256s=sorted({r['source_sha256'] for _,r in rows}))
+                    if group_type=='family' else dict(source_sha256=group_id))
         values = {v for vs,_ in rows for v in vs}
         # One independent document hash = one vote. Mixed documents abstain.
         if len(values) != 1:
-            evidence.append(dict(source_sha256=sha,values=sorted(values,key=Decimal),mixed=True,
+            evidence.append(dict(**provenance,values=sorted(values,key=Decimal),mixed=True,
                 positions=[dict(pair_id=r['pair_id'],position_id=r['position_id'],description=r['description'],geometry_evidence=r.get('geometry_evidence')) for _,r in rows]))
             continue
         value = next(iter(values))
         votes[value] += 1
-        evidence.append(dict(source_sha256=sha, value=value,
+        evidence.append(dict(**provenance, value=value,
             positions=[dict(pair_id=r['pair_id'],position_id=r['position_id'],
                             description=r['description'],geometry_evidence=r.get('geometry_evidence')) for _,r in rows]))
     n = sum(votes.values())
@@ -205,7 +213,10 @@ def observations(db, expected_sha):
         src=[dict(r) for r in con.execute('SELECT pair_id,sha256,status FROM donor_source')]
         counts=Counter(r['sha256'] for r in src)
         eligible={r['pair_id']:r['sha256'] for r in src if r['status'] in ALLOWED and counts[r['sha256']]==1}
-        return [dict(r,source_sha256=eligible[r['pair_id']]) for r in con.execute(
+        families={}
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reference_source_family'").fetchone():
+            families={r['pair_id']:r['family_id'] for r in con.execute('SELECT pair_id,family_id FROM reference_source_family')}
+        return [dict(r,source_sha256=eligible[r['pair_id']],**({'source_family':families[r['pair_id']]} if families.get(r['pair_id']) else {})) for r in con.execute(
             'SELECT pair_id,position_id,description,unit_raw,quantity,element_no,ordinal FROM positions ORDER BY pair_id,position_id')
             if r['pair_id'] in eligible and r['description']]
 
@@ -218,6 +229,9 @@ def run(db, expected_sha, requests, source_dir=None):
     if source_dir is not None:
         from estimate.agent_technology_geometry import width_proxies
         proxies=width_proxies(source,source_dir)
+        families={r['pair_id']:r['source_family'] for r in source if r.get('source_family')}
+        for row in proxies:
+            if row['pair_id'] in families:row['source_family']=families[row['pair_id']]
     results=[]; seen=set()
     for req in requests:
         ident=req['source_locator']; text=req['source_text']; parameter=req['parameter']
