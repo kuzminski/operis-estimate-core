@@ -74,5 +74,21 @@ class TechnologyTests(unittest.TestCase):
             self.assertEqual(width_proxies(rows,Path(tmp)),[])
 
 
+    def test_complementary_files_count_as_one_project(self):
+        rows=[donor('a',1,'Podsypka 20 cm',source_family='f'),
+              donor('b',1,'Podsypka 20 cm',source_family='f'),
+              donor('c',1,'Podsypka 10 cm')]
+        r=resolve_one('Podsypka pod rury','bedding_thickness_m',rows)
+        self.assertEqual(r['votes'],{'0.1':1,'0.2':1})
+        self.assertIsNone(r['value'])
+        self.assertEqual(r['documents_with_evidence'],2)
+        family=next(e for e in r['evidence'] if e.get('source_family')=='f')
+        self.assertEqual(family['source_sha256s'],['a','b'])
+        rows[1]['description']='Podsypka 30 cm'
+        r=resolve_one('Podsypka pod rury','bedding_thickness_m',rows)
+        self.assertEqual(r['mixed_documents'],1)
+
+
+
 if __name__=='__main__':
     unittest.main()

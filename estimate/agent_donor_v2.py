@@ -111,7 +111,7 @@ def resource_candidates(request, usable, limit):
     for d in sorted(usable,key=lambda x:(x['pair_id'],x['position_id'])):
         counts=Counter(r['rms_ref'] for r in d['rms'])
         for r in d['rms']:
-            typ=r['type']; unit=r['resource_unit']
+            raw_type=r['type']; typ={'R\t0':'R','M\t0':'M','S\t0':'S'}.get(raw_type,raw_type); unit=r['resource_unit']
             if typ not in ('R','M','S') or not unit or unit.split('\t')[0].strip()=='%' or counts[r['rms_ref']]!=1:
                 continue
             if 'type' in request and request['type']!=typ:
@@ -121,7 +121,10 @@ def resource_candidates(request, usable, limit):
             words=resource_tokens(r['resource_name'])
             if not all(any(w==term if term.isdecimal() or len(term)==2 else w.startswith(term) for w in words) for term in request['terms']):
                 continue
-            identity=(typ,r['resource_name'],r['resource_id'],unit)
+            name=r['resource_name']; rid=r['resource_id']
+            if raw_type!=typ and name and rid and name.endswith('\t') and rid.endswith('\t'):
+                name=name[:-1];rid=rid[:-1]
+            identity=(typ,name,rid,unit)
             if identity not in matches:
                 matches[identity]=dict(observation=d,rms_ref=r['rms_ref'])
     ordered=sorted(matches.items(),key=lambda x:tuple(v or '' for v in x[0]))

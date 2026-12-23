@@ -88,6 +88,45 @@ class ApplyTests(unittest.TestCase):
         self.assertTrue(ratings_compatible("Rura DN90","Rura DN90 PN16"))
         self.assertTrue(ratings_compatible("Rura SDR13,6","Rura SDR13.60"))
 
+    def test_wf5_source_end_to_end_and_resource_query(self):
+        from estimate.tests.test_agent_donor_legacy import wf5_fixture
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target,sha,p,d,root=fixture(Path(tmp))
+            source,o=wf5_fixture(root,effective=True)
+            with closing(sqlite3.connect(db)) as con,con:
+                con.execute("UPDATE donor_source SET sha256=? WHERE pair_id='valid'",(o['source_sha256'],))
+                con.execute("UPDATE positions SET quantity=? WHERE pair_id='valid'",(o['quantity'],))
+                con.execute("DELETE FROM position_rms WHERE pair_id='valid'")
+                for r in o['rms']:
+                    con.execute("INSERT INTO position_rms VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        ('valid','10',*[r[k] for k in ('rms_ref','type','resource_name','resource_id','resource_unit','norm_nz','np','amount_il')]))
+                con.execute("UPDATE ath_position_context SET rms_fields_json=? WHERE pair_id='valid'",(json.dumps(o['link_evidence']),))
+            sha=digest(db.read_bytes())
+            saved=packet(db,target,sha,queries={'1':dict(resources=[dict(terms=['material'],type='M',reason='synthetic')])})
+            p.write_text(json.dumps(saved))
+            choices=json.loads(d.read_bytes());choices['packet_sha256']=digest(p.read_bytes())
+            d.write_text(json.dumps(choices))
+            with self.assertRaisesRegex(ValueError,'explicit scenario'):apply(db,target,sha,p,d,root)
+            choices['choices']['1'].update(mode='SCENARIO_ANALOGY',effective_norms_reason='Comparable synthetic coefficient')
+            d.write_text(json.dumps(choices))
+            data,r=apply(db,target,sha,p,d,root)
+            m,pos,_=inspect(data)
+            self.assertEqual(len(pos['1']['links']),2)
+            self.assertEqual(pos['1']['links'][0][1]['il'],'6')
+            self.assertEqual(r['trace'][0]['source_format'],'5')
+            self.assertEqual(r['trace'][0]['resources'][0]['unit_norm'],'3')
+            self.assertEqual(r['trace'][0]['resources'][0]['original_unit_norm'],'2')
+            groups=saved['rows'][0]['resource_candidates']
+            self.assertTrue(any(x['observation']['source_sha256']==o['source_sha256'] for x in groups[0]['matches']))
+            choices['choices']['1']=dict(mode='INDIVIDUAL_SCENARIO',reason='synthetic identity only',
+                scope_evidence='synthetic',review_note='synthetic',variant_reviewed=True,scope_complete=True,
+                individual_resources=[dict(pair_id='valid',donor_position='10',rms_ref='5',unit_norm='1',
+                    calculation='one per piece',evidence='synthetic BOQ')])
+            d.write_text(json.dumps(choices))
+            data,r=apply(db,target,sha,p,d,root)
+            self.assertEqual(inspect(data)[1]['1']['links'][0][1]['il'],'2')
+            self.assertEqual(r['trace'][0]['resources'][0]['identity_provenance']['source_format'],'5')
+
     def test_quantity_and_percent_topology(self):
         with tempfile.TemporaryDirectory() as tmp:
             args=fixture(Path(tmp)); data,r=apply(*args); masters,positions,_=inspect(data)

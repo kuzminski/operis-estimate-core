@@ -180,7 +180,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir, *, 
             require(choice.get('variant_reviewed') is True,'Explicit variant review required')
             if mode=='INDIVIDUAL_SCENARIO':
                 require(isinstance(choice.get('scope_complete'),bool),'Explicit scenario scope required')
-                require(not any(k in choice for k in ('unit_conversion','material_total_overrides','material_exclusions','material_replacements','pair_id','donor_position')),'Individual calculation uses resource-level decisions only')
+                require(not any(k in choice for k in ('unit_conversion','material_total_overrides','material_exclusions','material_replacements','pair_id','donor_position','effective_norms_reason')),'Individual calculation uses resource-level decisions only')
                 resources=individual_resources(choice,t,paths,fresh.get('price_resources'))
                 q=number(pos['fields']['ob'].split('\t')[0])
                 removed=[];conversion=None;origin={}
@@ -221,7 +221,11 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir, *, 
                     require(c['tier']=='EXACT_ID_EDITION_UNIT' and choice.get('scope_complete') is True,'Exact observation requires identity and complete declared scope')
                 else:
                     require(isinstance(choice.get('scope_complete'), bool),'Explicit scenario scope required')
-                n=normalize(paths[o['source_sha256']][0],o,fixed_materials=mode=='SCENARIO_ANALOGY'); q=number(pos['fields']['ob'].split('\t')[0])
+                effective_reason=choice.get('effective_norms_reason')
+                if effective_reason is not None:
+                    require(mode=='SCENARIO_ANALOGY','Effective norms require scenario mode')
+                    clean(effective_reason)
+                n=normalize(paths[o['source_sha256']][0],o,fixed_materials=mode=='SCENARIO_ANALOGY',allow_effective_norms=effective_reason is not None); q=number(pos['fields']['ob'].split('\t')[0])
                 resources=n['resources']
                 physical={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'}
                 require(set(exclusions)<=physical,'Exclusion is not an absolute material')
@@ -263,7 +267,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir, *, 
                         new_norm=total/q
                         require(new_norm*q==total and new_norm.as_tuple().exponent>=-12,'Material total is not representable at supported precision')
                         res.update(original_unit_norm=res.get('unit_norm'),unit_norm=str(new_norm),material_override=override)
-                origin=dict(source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],source_basis=n['source_basis'])
+                origin=dict(source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],source_basis=n['source_basis'],source_format=n.get('source_format','4'),source_normalization=n['status'],effective_norms_reason=effective_reason)
             local={}
             for res in resources:
                 link_id+=1; local[res['ref']]=str(link_id)
