@@ -7,7 +7,7 @@ from tools.operis_v3.legacy_dbf_prices import archive, norm, specification
 
 # Supported ATH unit spellings. Unmapped units are not guessed.
 UNITS={'020':'szt.','033':'kg','034':'t','040':'m','050':'m2','060':'m3',
-       '066':'dm3','090':'kpl.','116':'ark.','148':'m-g'}
+       '066':'dm3','090':'kpl.','116':'ark','148':'m-g'}
 
 def words(s):
     s=norm(s)
@@ -66,3 +66,39 @@ def resolve(packet, pos, locator):
     return dict(hit['identity']),dict(source='SEKOCENBUD_DBF',archive_sha256=packet['config']['archive_sha256'],
         folder=packet['config']['folder'],period_suffix=packet['config']['period_suffix'],row=hit['row'],
         price_status='HISTORICAL_CANDIDATE_NOT_AUTHORIZED')
+
+
+def carried_price_choices(donor_report, price_packet, authorization):
+    """Reuse exact selected DBF row only through the normal authorized resolver.
+
+    The caller must supply the immutable donor report of the active ATH.
+    Missing/ambiguous native candidates are not auto-selected.
+    """
+    from tools.operis_v3.operis_pricing import evidence
+    source=price_packet['source']
+    require(donor_report['output_sha256']==source['ath_sha256'],'Donor report does not bind price ATH')
+    require(authorization['archive_sha256']==source['archive_sha256'],'Price authorization archive mismatch')
+    require(authorization['convention']==price_packet['profile']['convention'],'Price convention mismatch')
+    auth=evidence(authorization['source_evidence'])
+    by_identity={}
+    for entry in donor_report['trace']:
+        for res in entry['resources']:
+            p=res.get('identity_provenance',{})
+            if p.get('source')!='SEKOCENBUD_DBF':continue
+            if (p['archive_sha256'],p['folder'],p['period_suffix'])!=(source['archive_sha256'],source['folder'],source['period_suffix']):
+                continue
+            row=p['row']; ident=identity(row)
+            require(all(res[k]==ident[k] for k in ident),'DBF resource identity mismatch')
+            key=(ident['type']+'\t0',ident['name']+'\t',ident['resource_id']+'\t',ident['unit_raw'])
+            by_identity.setdefault(key,{})[row['locator']]=row
+    choices={}
+    for r in source['matches']:
+        key=tuple(r['identity'][k] for k in ('ty','na','id','jm'))
+        expected=by_identity.get(key,{})
+        if len(expected)!=1:continue
+        row=next(iter(expected.values()))
+        hits=[c for c in r['candidates'] if all(c.get(k)==v for k,v in row.items())]
+        if len(hits)!=1:continue
+        ev=dict(auth,locator=row['locator'],selection_basis='Previously selected source-bound DBF resource identity')
+        choices[r['ref']]=dict(locator=row['locator'],evidence=ev)
+    return choices
