@@ -27,3 +27,4 @@ jobs:
       - run: python -m unittest -v estimate.tests.test_agent_donor_v2 estimate.tests.test_agent_donor_legacy estimate.tests.test_agent_donor_apply estimate.tests.test_agent_technology_defaults tools.norma_bridge.test_kst_queue
       - run: python -m unittest discover -s tools/norma_reuse -p test_ingest_archive.py -v
       - run: python -m unittest discover -s tools/norma_reuse -p test_pdf_rms_reference.py -v
+      - run: python -m unittest discover -s tools/norma_reuse -p test_independent_references.py -v

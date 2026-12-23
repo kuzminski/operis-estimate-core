@@ -86,6 +86,9 @@ working estimates. Do not require manual approval of routine variants.
    technology rules. A unique candidate within the packet is not approval.
    Missing or conflicting resource prices require an exception or a
    documented supplier quote, not an implicit zero or fabricated price.
+   When a BOQ contains printed aggregate R/M/S, use the independent comparison
+   in docs/AGENT_INDEPENDENT_REFERENCES.md for missing or added resources.
+   Supplier offers can be extracted there as dated review observations only.
 5. After apply-donors, prefer finish-working for the first working valuation.
    It carries only explicit evidence-backed donor scope declarations and
    authorized rates, and emits completion-queue.json. Resolve remaining
