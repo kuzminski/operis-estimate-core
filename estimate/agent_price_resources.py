@@ -1,6 +1,7 @@
 """Independent, archive-bound M/S identity lookup; no catalogue norms."""
 import re
 from io import BytesIO
+from decimal import Decimal
 from pathlib import Path
 from estimate.agent_donor_v2 import digest, read_target
 from tools.operis_v3.legacy_dbf_prices import archive, norm, specification
@@ -12,6 +13,20 @@ UNITS={'020':'szt.','033':'kg','034':'t','040':'m','050':'m2','060':'m3',
 def words(s):
     s=norm(s)
     return set(re.findall(r'[a-z]+|\d+(?:[.,]\d+)?',s)) | set(re.findall(r'\d+x\d+(?:[.,]\d+)?',s))
+
+def ratings(text):
+    """Preserve explicit PN/SDR/SN tags; never use an unrelated number as a rating."""
+    out={}
+    for tag,value in re.findall(r'(?<![a-z0-9])(pn|sdr|sn)\s*[-:=]?\s*(\d+(?:[.,]\d+)?)(?![\d.,])',norm(text)):
+        out.setdefault(tag,set()).add(Decimal(value.replace(',','.')))
+    return out
+
+
+def ratings_compatible(description,candidate):
+    requested=ratings(description); actual=ratings(candidate)
+    # No MPa/bar conversion, no substitution for an unreported class.
+    return all(len(values)==1 and actual.get(tag)==values for tag,values in requested.items())
+
 
 def require(ok,msg):
     if not ok: raise ValueError(msg)
@@ -52,7 +67,7 @@ def packet(target, source, config, limit=8):
                 if row['type']!=q['type'] or ('unit_code' in q and row['unit_code']!=q['unit_code']):continue
                 if not all(any(w==t if not t.isalpha() or len(t)<3 else w.startswith(t) for w in tokens) for t in terms):continue
                 spec=specification(q['description'],row['name'])
-                if spec is None or spec['dimension_unconfirmed']:continue
+                if spec is None or spec['dimension_unconfirmed'] or not ratings_compatible(q['description'],row['name']):continue
                 matches.append(dict(row=row,identity=ident))
             matches.sort(key=lambda x:(norm(x['row']['name'])!=norm(q['description']),x['row']['locator']))
             groups.append(dict(query=q,count=len(matches),matches=matches[:limit]))
