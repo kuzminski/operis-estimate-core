@@ -28,6 +28,17 @@ def section(name, fields):
     return '\r\n'.join(['[' + name + ']', *(k+'='+v for k,v in fields.items()), '', ''])
 
 
+def measurement_payload(body):
+    """Preserve the measurement records, not framing line endings."""
+    return body.replace('\r\n','\n').replace('\r','\n').strip('\n')
+
+
+def measurement_section(body):
+    # Norma STANDARD 5.17.400.5 consumes the first following RMS when
+    # PRZEDMIAR lacks a blank terminating line. Preserve formulas verbatim.
+    return '[PRZEDMIAR]\r\n'+measurement_payload(body).replace('\n','\r\n')+'\r\n\r\n'
+
+
 def render(source, book):
     """Use the shared calculator. Preserve all BOQ fields except review label.
 
@@ -114,7 +125,7 @@ def render(source, book):
                 else:
                     fields['na']=PREFIX+fields['na'];output.append(section(name,fields))
             elif name=='PRZEDMIAR':
-                output.append('['+name+']'+body)
+                output.append(measurement_section(body))
             elif re.fullmatch(r'RMS \d+',name):
                 ref,fields=link_fields[current,fields['id']]
                 output.append(section('RMS '+ref,fields))
@@ -141,7 +152,8 @@ def render(source, book):
             topology=audit(dest)
             require(not topology['issues'] and all(D(r.get('difference','0'))==0 for r in topology['rows']),'Readback percent calculation failed')
             actual_parts=parts(data)
-            require([body for n,_,body in actual_parts if n=='PRZEDMIAR']==[body for n,_,body in parts(raw) if n=='PRZEDMIAR'],'Measurement changed')
+            require([measurement_payload(body) for n,_,body in actual_parts if n=='PRZEDMIAR']==[measurement_payload(body) for n,_,body in parts(raw) if n=='PRZEDMIAR'],'Measurement changed')
+            require(all(body.endswith('\r\n\r\n') for n,_,body in actual_parts if n=='PRZEDMIAR'),'Missing native measurement separator')
             actual_m={n.split()[-1]:f for n,f,_ in actual_parts if n.startswith('RMS ZEST ')}
             require(set(actual_m)==set(masters),'Master set changed')
             for ref,m in actual_m.items():
