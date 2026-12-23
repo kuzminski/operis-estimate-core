@@ -34,6 +34,50 @@ def fixture(root):
 
 
 class ApplyTests(unittest.TestCase):
+    def test_dbf_and_donor_mixed_individual(self):
+        import struct, zipfile
+        def table(fields, records):
+            h=33+32*len(fields); width=1+sum(n for _,n in fields)
+            b=bytearray(h); b[0]=3; struct.pack_into('<IHH',b,4,len(records),h,width)
+            for i,(name,n) in enumerate(fields):
+                o=32+32*i; b[o:o+len(name)]=name.encode(); b[o+11]=67; b[o+16]=n
+            b[-1]=13
+            for record in records:
+                b.extend(b' ')
+                for name,n in fields:b.extend(record.get(name,'').encode('cp852').ljust(n))
+            return bytes(b)+b'\x1a'
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target,sha,p,d,root=fixture(Path(tmp))
+            z=root/'prices.zip'
+            f=[('SYM_ETO',7),('JM',3),('NAZWA',80),('SR',10)]
+            with zipfile.ZipFile(z,'w') as archive:
+                archive.writestr('1kw2026/CM126.dbf',table(f,[
+                    dict(SYM_ETO='100',JM='020',NAZWA='Zawór zwrotny fi 50 mm',SR='12.34'),
+                    dict(SYM_ETO='101',JM='020',NAZWA='Zawór zwrotny fi 150 mm',SR='23.45')]))
+                for prefix in ('CS','ROB','CP'):
+                    archive.writestr('1kw2026/'+prefix+'126.dbf',table(f,[]))
+            config=dict(archive_sha256=digest(z.read_bytes()),folder='1kw2026',period_suffix='126',
+                queries={'1':[dict(description='Zawór zwrotny fi 50 mm',terms=['zawor','zwrotn','50'],type='M',reason='synthetic fitting')]})
+            saved=packet(db,target,sha,price_archive=z,price_config=config)
+            matches=saved['price_resources']['positions']['1'][0]['matches']
+            self.assertEqual(len(matches),1)
+            p.write_text(json.dumps(saved))
+            price=dict(price_locator=matches[0]['row']['locator'],unit_norm='1',calculation='one per piece',evidence='synthetic BOQ')
+            historical=dict(pair_id='valid',donor_position='10',rms_ref='5',unit_norm='0.5',calculation='synthetic accessory',evidence='synthetic BOQ')
+            choice=dict(mode='INDIVIDUAL_SCENARIO',reason='mixed resources',scope_evidence='synthetic BOQ',review_note='synthetic',variant_reviewed=True,scope_complete=True,individual_resources=[price,historical])
+            d.write_text(json.dumps(dict(packet_sha256=digest(p.read_bytes()),target_sha256=digest(target.read_bytes()),choices={'1':choice})))
+            data,r=apply(db,target,sha,p,d,root,price_archive=z)
+            masters,positions,_=inspect(data)
+            self.assertEqual(len(positions['1']['links']),2)
+            self.assertEqual(r['trace'][0]['resources'][0]['identity_provenance']['row']['price'],'12.34')
+            self.assertEqual(r['trace'][0]['resources'][0]['identity_provenance']['archive_sha256'],config['archive_sha256'])
+            self.assertEqual(r['new_scope_complete_declared'],1)
+            self.assertFalse(r['prices_included'])
+            # Same archive bytes required, even if appended bytes do not affect DBF.
+            z.write_bytes(z.read_bytes()+b'x')
+            with self.assertRaisesRegex(ValueError,'archive SHA mismatch'):
+                apply(db,target,sha,p,d,root,price_archive=z)
+
     def test_quantity_and_percent_topology(self):
         with tempfile.TemporaryDirectory() as tmp:
             args=fixture(Path(tmp)); data,r=apply(*args); masters,positions,_=inspect(data)
