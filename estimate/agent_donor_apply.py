@@ -111,7 +111,7 @@ def resource_observation(t,pair_id,position,ref):
     return next(iter(hits.values()))
 
 
-def individual_resources(choice,t,paths):
+def individual_resources(choice,t,paths,price_packet=None):
     """Agent-authored norms, independently verified physical identities.
 
     Deliberately do not infer productivity or invent catalogue identifiers.
@@ -121,10 +121,17 @@ def individual_resources(choice,t,paths):
     require(isinstance(specs,list) and 1<=len(specs)<=100,'Individual calculation needs explicit resource rows')
     resources=[]; identities=set()
     for i,spec in enumerate(specs,1):
-        require(isinstance(spec,dict) and set(spec)=={'pair_id','donor_position','rms_ref','unit_norm','calculation','evidence'},'Invalid individual resource fields')
-        o=resource_observation(t,spec['pair_id'],spec['donor_position'],spec['rms_ref'])
-        require(paths[o['source_sha256']],'Original resource donor not available')
-        identity=absolute_identity(paths[o['source_sha256']][0],o,spec['rms_ref'])
+        require(isinstance(spec,dict),'Invalid individual resource fields')
+        if 'price_locator' in spec:
+            require(set(spec)=={'price_locator','unit_norm','calculation','evidence'} and price_packet is not None,'Invalid price resource decision')
+            from estimate.agent_price_resources import resolve
+            identity,provenance=resolve(price_packet,t['position_id'],spec['price_locator'])
+        else:
+            require(set(spec)=={'pair_id','donor_position','rms_ref','unit_norm','calculation','evidence'},'Invalid individual resource fields')
+            o=resource_observation(t,spec['pair_id'],spec['donor_position'],spec['rms_ref'])
+            require(paths[o['source_sha256']],'Original resource donor not available')
+            identity=absolute_identity(paths[o['source_sha256']][0],o,spec['rms_ref'])
+            provenance=dict(identity)
         norm=number(spec['unit_norm'])
         require(norm>0 and norm.as_tuple().exponent>=-12,'Invalid individual unit norm')
         key=(identity['type'],identity['name'],identity['resource_id'],identity['unit_raw'])
@@ -132,11 +139,11 @@ def individual_resources(choice,t,paths):
         identities.add(key)
         resources.append(dict(identity,ref=str(i),kind='absolute',unit_norm=str(norm),
                               calculation=clean(spec['calculation']),norm_evidence=clean(spec['evidence']),
-                              identity_provenance=dict(identity),norm_origin='AGENT_INDIVIDUAL_SCENARIO'))
+                              identity_provenance=provenance,norm_origin='AGENT_INDIVIDUAL_SCENARIO'))
     return resources
 
 
-def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
+def apply(db, target, expected_sha, packet_path, decisions_path, source_dir, *, price_archive=None):
     data=Path(target).read_bytes()
     with localcontext() as ctx:
         ctx.prec=100
@@ -150,7 +157,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
             limit = max(8, max(len(row['candidates']) for row in saved['rows']))
         else:
             limit = saved['candidate_limit']
-        fresh = packet(db,target,expected_sha,limit,saved.get('queries'))
+        fresh = packet(db,target,expected_sha,limit,saved.get('queries'),price_archive=price_archive,price_config=saved.get('price_resources',{}).get('config'))
         if legacy_limit:
             del fresh['candidate_limit']
         require(fresh==saved,'Candidate packet does not match fresh database/target')
@@ -173,8 +180,8 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
             require(choice.get('variant_reviewed') is True,'Explicit variant review required')
             if mode=='INDIVIDUAL_SCENARIO':
                 require(isinstance(choice.get('scope_complete'),bool),'Explicit scenario scope required')
-                require(not any(k in choice for k in ('unit_conversion','material_total_overrides','material_exclusions','material_replacements','pair_id','donor_position')),'Individual calculation uses resource-level decisions only')
-                resources=individual_resources(choice,t,paths)
+                require(not any(k in choice for k in ('unit_conversion','material_total_overrides','material_exclusions','material_replacements','pair_id','donor_position','effective_norms_reason')),'Individual calculation uses resource-level decisions only')
+                resources=individual_resources(choice,t,paths,fresh.get('price_resources'))
                 q=number(pos['fields']['ob'].split('\t')[0])
                 removed=[];conversion=None;origin={}
             else:
@@ -214,7 +221,11 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                     require(c['tier']=='EXACT_ID_EDITION_UNIT' and choice.get('scope_complete') is True,'Exact observation requires identity and complete declared scope')
                 else:
                     require(isinstance(choice.get('scope_complete'), bool),'Explicit scenario scope required')
-                n=normalize(paths[o['source_sha256']][0],o,fixed_materials=mode=='SCENARIO_ANALOGY'); q=number(pos['fields']['ob'].split('\t')[0])
+                effective_reason=choice.get('effective_norms_reason')
+                if effective_reason is not None:
+                    require(mode=='SCENARIO_ANALOGY','Effective norms require scenario mode')
+                    clean(effective_reason)
+                n=normalize(paths[o['source_sha256']][0],o,fixed_materials=mode=='SCENARIO_ANALOGY',allow_effective_norms=effective_reason is not None); q=number(pos['fields']['ob'].split('\t')[0])
                 resources=n['resources']
                 physical={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'}
                 require(set(exclusions)<=physical,'Exclusion is not an absolute material')
@@ -256,7 +267,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                         new_norm=total/q
                         require(new_norm*q==total and new_norm.as_tuple().exponent>=-12,'Material total is not representable at supported precision')
                         res.update(original_unit_norm=res.get('unit_norm'),unit_norm=str(new_norm),material_override=override)
-                origin=dict(source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],source_basis=n['source_basis'])
+                origin=dict(source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],source_basis=n['source_basis'],source_format=n.get('source_format','4'),source_normalization=n['status'],effective_norms_reason=effective_reason)
             local={}
             for res in resources:
                 link_id+=1; local[res['ref']]=str(link_id)
@@ -308,10 +319,10 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ('db','target','packet','decisions','source-dir','output','report'):p.add_argument('--'+k,type=Path,required=True)
-    p.add_argument('--sha256',required=True); a=p.parse_args()
+    p.add_argument('--sha256',required=True); p.add_argument('--price-archive',type=Path); a=p.parse_args()
     require(a.output.name.startswith('PROBA_DONOR_') and a.output.suffix.lower()=='.ath','Explicit trial filename required')
     require(not a.output.exists() and not a.report.exists() and a.output.resolve()!=a.report.resolve(),'New output paths required')
-    result,report=apply(a.db,a.target,a.sha256,a.packet,a.decisions,a.source_dir)
+    result,report=apply(a.db,a.target,a.sha256,a.packet,a.decisions,a.source_dir,price_archive=a.price_archive)
     with a.output.open('xb') as f:f.write(result)
     try:
         with a.report.open('x',encoding='utf-8') as f:json.dump(report,f,ensure_ascii=False,indent=2)

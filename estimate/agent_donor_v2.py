@@ -111,7 +111,7 @@ def resource_candidates(request, usable, limit):
     for d in sorted(usable,key=lambda x:(x['pair_id'],x['position_id'])):
         counts=Counter(r['rms_ref'] for r in d['rms'])
         for r in d['rms']:
-            typ=r['type']; unit=r['resource_unit']
+            raw_type=r['type']; typ={'R\t0':'R','M\t0':'M','S\t0':'S'}.get(raw_type,raw_type); unit=r['resource_unit']
             if typ not in ('R','M','S') or not unit or unit.split('\t')[0].strip()=='%' or counts[r['rms_ref']]!=1:
                 continue
             if 'type' in request and request['type']!=typ:
@@ -121,14 +121,17 @@ def resource_candidates(request, usable, limit):
             words=resource_tokens(r['resource_name'])
             if not all(any(w==term if term.isdecimal() or len(term)==2 else w.startswith(term) for w in words) for term in request['terms']):
                 continue
-            identity=(typ,r['resource_name'],r['resource_id'],unit)
+            name=r['resource_name']; rid=r['resource_id']
+            if raw_type!=typ and name and rid and name.endswith('\t') and rid.endswith('\t'):
+                name=name[:-1];rid=rid[:-1]
+            identity=(typ,name,rid,unit)
             if identity not in matches:
                 matches[identity]=dict(observation=d,rms_ref=r['rms_ref'])
     ordered=sorted(matches.items(),key=lambda x:tuple(v or '' for v in x[0]))
     return dict(query=request,unique_identity_count=len(ordered),
                 matches=[v for _,v in ordered[:limit]])
 
-def packet(db, target, expected_sha, limit=8, queries=None):
+def packet(db, target, expected_sha, limit=8, queries=None, *, price_archive=None, price_config=None):
     if not 1 <= limit <= 50:
         raise ValueError('limit must be 1..50')
     raw = Path(db).read_bytes()
@@ -218,6 +221,12 @@ def packet(db, target, expected_sha, limit=8, queries=None):
                 qualified_norms=0, rows=rows, candidate_limit=limit)
     if queries is not None:
         result['queries'] = queries
+    if price_config is not None:
+        if price_archive is None:raise ValueError('Price resource archive required')
+        from estimate.agent_price_resources import packet as price_packet
+        result['price_resources']=price_packet(target,price_archive,price_config,min(limit,30))
+        if result['price_resources']['target_sha256']!=result['target_sha256']:
+            raise ValueError('Target changed during packet preparation')
     return result
 
 
@@ -229,8 +238,10 @@ def main():
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--limit', type=int, default=8)
     p.add_argument('--queries', type=Path)
+    p.add_argument('--price-archive',type=Path)
+    p.add_argument('--price-config',type=Path)
     a = p.parse_args()
-    result = packet(a.db, a.target, a.sha256, a.limit, json.loads(a.queries.read_text(encoding='utf-8-sig')) if a.queries else None)
+    result = packet(a.db, a.target, a.sha256, a.limit, json.loads(a.queries.read_text(encoding='utf-8-sig')) if a.queries else None,price_archive=a.price_archive,price_config=json.loads(a.price_config.read_text(encoding='utf-8-sig')) if a.price_config else None)
     with a.output.open('x', encoding='utf-8') as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     print(json.dumps(result['summary']))

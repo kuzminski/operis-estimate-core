@@ -311,6 +311,61 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(h["priced_positions"],0)
         self.assertIsNone(h["partial_net"])
 
+    def test_dbf_only_individual_to_authorized_mixed_ath(self):
+        # No historical positions or original ATH files. The source archive
+        # and the explicit synthetic individual norm supply the entire test operation.
+        self.prepare_export()
+        donors=self.p/"empty-donors";donors.mkdir()
+        db=self.p/"empty-donors.sqlite"
+        with closing(sqlite3.connect(db)) as con,con:
+            con.executescript("""CREATE TABLE donor_source(pair_id,sha256,status);
+                CREATE TABLE positions(pair_id,position_id,publisher,catalog_type,catalog_no,position_no,description,unit_raw,basis_extra,basis_flag,quantity);
+                CREATE TABLE position_rms(pair_id,position_id,rms_ref,type,resource_name,resource_id,resource_unit,norm_nz,np,amount_il);
+                CREATE TABLE ath_position_context(pair_id,position_id,source_line,position_modifiers_json,rms_fields_json);""")
+        queries=self.p/"dbf-queries.json"
+        ws.write(queries,{"1":[dict(description="TEST MATERIAL",terms=["test","material"],
+            type="M",unit_code="020",reason="synthetic unit resource per operation")]})
+        ws.donor_packet(self.job,db,core.digest(db),price_queries=queries)
+        packet=ws.read(self.get("donor_packet","donor-packet.json"))
+        matches=packet["price_resources"]["positions"]["1"][0]["matches"]
+        self.assertEqual(len(matches),1)
+        locator=matches[0]["row"]["locator"]
+        choices=ws.read(self.get("donor_packet","donor-choices.template.json"))
+        choices["choices"]={"1":dict(mode="INDIVIDUAL_SCENARIO",variant_reviewed=True,
+            scope_complete=True,reason="synthetic material-only operation",
+            scope_evidence="synthetic BOQ",review_note="test only",
+            individual_resources=[dict(price_locator=locator,unit_norm="1",
+                calculation="one unit per metre of synthetic operation",evidence="synthetic assumption")])}
+        cp=self.p/"dbf-choice.json";ws.write(cp,choices)
+        ws.apply_donors(self.job,cp,donors)
+        self.assertEqual(ws.read(self.get("donor","donor-report.json"))["rms_positions"],1)
+        ws.price_packet(self.job)
+        pp=self.p/"dbf-price.json";ws.write(pp,ws.read(self.get("price_packet","price-choices.template.json")))
+        # No second manual material price choice is needed after source authorization.
+        ws.resolve_prices(self.job,pp)
+        carried=ws.read(self.get("rates","carried-prices.json"))
+        self.assertEqual(len(carried["refs"]),1)
+        effective=ws.read(self.get("rates","effective-price-choices.json"))
+        self.assertEqual(effective["choices"][carried["refs"][0]]["locator"],locator)
+        scope=ws.read(self.get("donor","scope.template.json"))
+        scope["positions"]["1"].update(scope_complete=True,reason="synthetic complete operation")
+        sp=self.p/"dbf-scope.json";ws.write(sp,scope)
+        ws.deliver(self.job,sp)
+        result=ws.status(self.job)["delivery"]
+        self.assertEqual(result["priced_positions"],1)
+        self.assertEqual(result["partial_net"],"25.91")
+        self.assertIsNone(result["scenario_net"])
+        self.assertTrue(ws.status(self.job)["working_handoff"]["mixed_export"])
+        # Explicit defer is authoritative even when the exact DBF row is carried.
+        override=ws.read(pp)
+        override["choices"][carried["refs"][0]]=dict(defer=True,reason="synthetic deferral")
+        op=self.p/"dbf-defer.json";ws.write(op,override)
+        ws.resolve_prices(self.job,op)
+        self.assertEqual(ws.read(self.get("rates","carried-prices.json"))["refs"],[])
+        ws.deliver(self.job,sp)
+        self.assertEqual(ws.status(self.job)["delivery"]["priced_positions"],0)
+        self.assertFalse(ws.status(self.job)["working_handoff"]["mixed_export"])
+
     def test_reject_git_worktree(self):
         with self.assertRaisesRegex(ValueError,"outside Git"):ws.private(ws.REPO/"private-jobs")
 

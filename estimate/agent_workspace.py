@@ -370,7 +370,7 @@ def donor_target(s):
     return artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath")
 
 
-def donor_packet(job, db, expected_sha, queries=None, limit=8):
+def donor_packet(job, db, expected_sha, queries=None, limit=8, price_queries=None):
     from estimate.agent_donor_v2 import packet
     with revision(job,"donor_packet") as (s,out):
         rec=file_record(db)
@@ -381,7 +381,14 @@ def donor_packet(job, db, expected_sha, queries=None, limit=8):
             copy_input(queries,out/"queries.json")
             q=read(out/"queries.json")
         target=donor_target(s)
-        result=packet(verify(rec),target,expected_sha,limit,q)
+        config=None; archive=None
+        if price_queries is not None:
+            copy_input(price_queries,out/"price-resource-queries.json")
+            archive=input_path(s,"archive")
+            profile=read(input_path(s,"profile"))
+            config=dict(archive_sha256=core.digest(archive),folder=profile["folder"],
+                period_suffix=profile["period_suffix"],queries=read(out/"price-resource-queries.json"))
+        result=packet(verify(rec),target,expected_sha,limit,q,price_archive=archive,price_config=config)
         verify(rec)
         write(out/"database.json",rec)
         write(out/"donor-packet.json",result)
@@ -422,7 +429,7 @@ def apply_donors(job, choices, source_dir):
             if chosen:
                 assumptions[ident]=chosen
         data,report=apply(verify(rec),target,rec["sha256"],packet_path,
-            out/"donor-choices.json",source_dir)
+            out/"donor-choices.json",source_dir,price_archive=input_path(s,"archive") if "price_resources" in read(packet_path) else None)
         verify(rec)
         if core.digest(target)!=report["target_sha256"]:
             raise ValueError("Donor target changed")
@@ -457,9 +464,22 @@ def resolve_prices(job, decisions, authorization=None):
     with revision(job,"rates") as (s,out):
         copy_input(decisions,out/"price-choices.json")
         copy_input(authorization or input_path(s,"authorization"),out/"authorization.json")
+        decision_path=out/"price-choices.json"
+        if "donor" in s["active"]:
+            from estimate.agent_price_resources import carried_price_choices
+            packet=read(artifact(s,"price_packet","price-packet.json"))
+            donor=read(artifact(s,"donor","donor-report.json"))
+            if any(r.get("identity_provenance",{}).get("source")=="SEKOCENBUD_DBF" for t in donor["trace"] for r in t["resources"]):
+                decisions=read(decision_path)
+                carried=carried_price_choices(donor,packet,read(out/"authorization.json"))
+                added={k:v for k,v in carried.items() if k not in decisions["choices"]}
+                effective=dict(decisions,choices={**added,**decisions["choices"]})
+                decision_path=out/"effective-price-choices.json"
+                write(decision_path,effective)
+                write(out/"carried-prices.json",dict(refs=sorted(added),production_approved=False))
         native_tool("agent_price_workflow.py","resolve","--ath",pricing_target(s),
             "--archive",input_path(s,"archive"),"--packet",artifact(s,"price_packet","price-packet.json"),
-            "--authorization",out/"authorization.json","--decisions",out/"price-choices.json",
+            "--authorization",out/"authorization.json","--decisions",decision_path,
             "--book",out/"price-book.json","--library",out/"rates.json","--report",out/"price-report.json")
 
 
@@ -575,7 +595,7 @@ def main():
     for x in ("db","requests"):t.add_argument("--"+x,type=Path,required=True)
     t.add_argument("--sha256",required=True);t.add_argument("--source-dir",type=Path)
     dp=sub.add_parser("donor-packet");dp.add_argument("--db",type=Path,required=True);dp.add_argument("--sha256",required=True)
-    dp.add_argument("--queries",type=Path);dp.add_argument("--limit",type=int,default=8)
+    dp.add_argument("--queries",type=Path);dp.add_argument("--limit",type=int,default=8);dp.add_argument("--price-queries",type=Path)
     da=sub.add_parser("apply-donors");da.add_argument("--choices",type=Path,required=True);da.add_argument("--source-dir",type=Path,required=True)
     sub.add_parser("price-packet")
     q=sub.add_parser("resolve-prices");q.add_argument("--decisions",type=Path,required=True)
@@ -598,7 +618,7 @@ def main():
     elif a.command=="seed-rms":seed_rms(job,a.choices)
     elif a.command=="attach-native":attach_native(job,a.restored)
     elif a.command=="technology-defaults":technology_defaults(job,a.db,a.sha256,a.requests,a.source_dir)
-    elif a.command=="donor-packet":donor_packet(job,a.db,a.sha256,a.queries,a.limit)
+    elif a.command=="donor-packet":donor_packet(job,a.db,a.sha256,a.queries,a.limit,a.price_queries)
     elif a.command=="apply-donors":apply_donors(job,a.choices,a.source_dir)
     elif a.command=="price-packet":price_packet(job)
     elif a.command=="resolve-prices":resolve_prices(job,a.decisions,a.authorization)

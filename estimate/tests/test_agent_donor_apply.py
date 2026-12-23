@@ -34,6 +34,99 @@ def fixture(root):
 
 
 class ApplyTests(unittest.TestCase):
+    def test_dbf_and_donor_mixed_individual(self):
+        import struct, zipfile
+        def table(fields, records):
+            h=33+32*len(fields); width=1+sum(n for _,n in fields)
+            b=bytearray(h); b[0]=3; struct.pack_into('<IHH',b,4,len(records),h,width)
+            for i,(name,n) in enumerate(fields):
+                o=32+32*i; b[o:o+len(name)]=name.encode(); b[o+11]=67; b[o+16]=n
+            b[-1]=13
+            for record in records:
+                b.extend(b' ')
+                for name,n in fields:b.extend(record.get(name,'').encode('cp852').ljust(n))
+            return bytes(b)+b'\x1a'
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target,sha,p,d,root=fixture(Path(tmp))
+            z=root/'prices.zip'
+            f=[('SYM_ETO',7),('JM',3),('NAZWA',80),('SR',10)]
+            with zipfile.ZipFile(z,'w') as archive:
+                archive.writestr('1kw2026/CM126.dbf',table(f,[
+                    dict(SYM_ETO='100',JM='020',NAZWA='Zawór zwrotny fi 50 mm',SR='12.34'),
+                    dict(SYM_ETO='101',JM='020',NAZWA='Zawór zwrotny fi 150 mm',SR='23.45')]))
+                for prefix in ('CS','ROB','CP'):
+                    archive.writestr('1kw2026/'+prefix+'126.dbf',table(f,[]))
+            config=dict(archive_sha256=digest(z.read_bytes()),folder='1kw2026',period_suffix='126',
+                queries={'1':[dict(description='Zawór zwrotny fi 50 mm',terms=['zawor','zwrotn','50'],type='M',reason='synthetic fitting')]})
+            saved=packet(db,target,sha,price_archive=z,price_config=config)
+            matches=saved['price_resources']['positions']['1'][0]['matches']
+            self.assertEqual(len(matches),1)
+            p.write_text(json.dumps(saved))
+            price=dict(price_locator=matches[0]['row']['locator'],unit_norm='1',calculation='one per piece',evidence='synthetic BOQ')
+            historical=dict(pair_id='valid',donor_position='10',rms_ref='5',unit_norm='0.5',calculation='synthetic accessory',evidence='synthetic BOQ')
+            choice=dict(mode='INDIVIDUAL_SCENARIO',reason='mixed resources',scope_evidence='synthetic BOQ',review_note='synthetic',variant_reviewed=True,scope_complete=True,individual_resources=[price,historical])
+            d.write_text(json.dumps(dict(packet_sha256=digest(p.read_bytes()),target_sha256=digest(target.read_bytes()),choices={'1':choice})))
+            data,r=apply(db,target,sha,p,d,root,price_archive=z)
+            masters,positions,_=inspect(data)
+            self.assertEqual(len(positions['1']['links']),2)
+            self.assertEqual(r['trace'][0]['resources'][0]['identity_provenance']['row']['price'],'12.34')
+            self.assertEqual(r['trace'][0]['resources'][0]['identity_provenance']['archive_sha256'],config['archive_sha256'])
+            self.assertEqual(r['new_scope_complete_declared'],1)
+            self.assertFalse(r['prices_included'])
+            # Same archive bytes required, even if appended bytes do not affect DBF.
+            z.write_bytes(z.read_bytes()+b'x')
+            with self.assertRaisesRegex(ValueError,'archive SHA mismatch'):
+                apply(db,target,sha,p,d,root,price_archive=z)
+
+    def test_dbf_rating_constraints(self):
+        from estimate.agent_price_resources import ratings_compatible
+        self.assertTrue(ratings_compatible("Rura DN90 PN16 SDR11","Rura DN90 PN 16 SDR 11"))
+        self.assertFalse(ratings_compatible("Rura DN90 PN16 SDR11","Rura DN90 PN11 SDR16"))
+        self.assertFalse(ratings_compatible("Rura DN90 PN16","Rura DN90 16 mm"))
+        self.assertFalse(ratings_compatible("Rura SN8","Rura SN4"))
+        self.assertFalse(ratings_compatible("Rura PN10 PN16","Rura PN16"))
+        self.assertTrue(ratings_compatible("Rura DN90","Rura DN90 PN16"))
+        self.assertTrue(ratings_compatible("Rura SDR13,6","Rura SDR13.60"))
+
+    def test_wf5_source_end_to_end_and_resource_query(self):
+        from estimate.tests.test_agent_donor_legacy import wf5_fixture
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target,sha,p,d,root=fixture(Path(tmp))
+            source,o=wf5_fixture(root,effective=True)
+            with closing(sqlite3.connect(db)) as con,con:
+                con.execute("UPDATE donor_source SET sha256=? WHERE pair_id='valid'",(o['source_sha256'],))
+                con.execute("UPDATE positions SET quantity=? WHERE pair_id='valid'",(o['quantity'],))
+                con.execute("DELETE FROM position_rms WHERE pair_id='valid'")
+                for r in o['rms']:
+                    con.execute("INSERT INTO position_rms VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        ('valid','10',*[r[k] for k in ('rms_ref','type','resource_name','resource_id','resource_unit','norm_nz','np','amount_il')]))
+                con.execute("UPDATE ath_position_context SET rms_fields_json=? WHERE pair_id='valid'",(json.dumps(o['link_evidence']),))
+            sha=digest(db.read_bytes())
+            saved=packet(db,target,sha,queries={'1':dict(resources=[dict(terms=['material'],type='M',reason='synthetic')])})
+            p.write_text(json.dumps(saved))
+            choices=json.loads(d.read_bytes());choices['packet_sha256']=digest(p.read_bytes())
+            d.write_text(json.dumps(choices))
+            with self.assertRaisesRegex(ValueError,'explicit scenario'):apply(db,target,sha,p,d,root)
+            choices['choices']['1'].update(mode='SCENARIO_ANALOGY',effective_norms_reason='Comparable synthetic coefficient')
+            d.write_text(json.dumps(choices))
+            data,r=apply(db,target,sha,p,d,root)
+            m,pos,_=inspect(data)
+            self.assertEqual(len(pos['1']['links']),2)
+            self.assertEqual(pos['1']['links'][0][1]['il'],'6')
+            self.assertEqual(r['trace'][0]['source_format'],'5')
+            self.assertEqual(r['trace'][0]['resources'][0]['unit_norm'],'3')
+            self.assertEqual(r['trace'][0]['resources'][0]['original_unit_norm'],'2')
+            groups=saved['rows'][0]['resource_candidates']
+            self.assertTrue(any(x['observation']['source_sha256']==o['source_sha256'] for x in groups[0]['matches']))
+            choices['choices']['1']=dict(mode='INDIVIDUAL_SCENARIO',reason='synthetic identity only',
+                scope_evidence='synthetic',review_note='synthetic',variant_reviewed=True,scope_complete=True,
+                individual_resources=[dict(pair_id='valid',donor_position='10',rms_ref='5',unit_norm='1',
+                    calculation='one per piece',evidence='synthetic BOQ')])
+            d.write_text(json.dumps(choices))
+            data,r=apply(db,target,sha,p,d,root)
+            self.assertEqual(inspect(data)[1]['1']['links'][0][1]['il'],'2')
+            self.assertEqual(r['trace'][0]['resources'][0]['identity_provenance']['source_format'],'5')
+
     def test_quantity_and_percent_topology(self):
         with tempfile.TemporaryDirectory() as tmp:
             args=fixture(Path(tmp)); data,r=apply(*args); masters,positions,_=inspect(data)

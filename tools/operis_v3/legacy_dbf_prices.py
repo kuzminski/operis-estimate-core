@@ -10,7 +10,10 @@ from collections import defaultdict,Counter
 from functools import lru_cache
 from decimal import Decimal as D
 from pathlib import Path
-from operis_pricing import native_observations,dec,sha,evidence,dateval,txt
+if __package__:
+    from .operis_pricing import native_observations,dec,sha,evidence,dateval,txt
+else:
+    from operis_pricing import native_observations,dec,sha,evidence,dateval,txt
 
 @lru_cache(maxsize=200000)
 def norm(s):
@@ -204,7 +207,7 @@ def candidates(master,rows,region,limit=8,context=""):
     q=tokens(name); ranked=[]
     for x in rows:
         if x["type"]!=kind or x["unit_code"]!=unit:continue
-        exact=x["table"] in ("CM","CS") and x["code"]==code
+        exact=bool(code) and x["table"] in ("CM","CS") and x["code"]==code
         spec=specification(name,x["name"],context)
         if spec is None:continue
         c=tokens(x["name"])
