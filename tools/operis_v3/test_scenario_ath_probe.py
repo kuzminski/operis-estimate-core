@@ -5,7 +5,7 @@ from decimal import Decimal as D
 from test_native_full_pricing import HEADER, MASTERS, pos
 from test_agent_price_workflow import evidence
 from native_full_pricing import template
-from scenario_ath_probe import render
+from scenario_ath_probe import render, measurement_section
 from operis_pricing import native_observations
 from audit_percent_links import audit
 
@@ -35,12 +35,20 @@ class ProbeTests(unittest.TestCase):
             self.assertIsNone(r['project_total'])
             self.assertEqual(len(r['shared_master_splits']),3)
             self.assertEqual(data.count(b'wo=1+1\t1\t2'),2)
+            self.assertEqual(data.count(b'[PRZEDMIAR]\r\nwo=1+1\t1\t2\r\n\r\n[RMS '),2)
             out=root/'probe.ath';out.write_bytes(data)
             rows=native_observations(out)['positions']
             self.assertEqual(rows[1]['description'],'BRAK WYCENY - TEST')
             self.assertEqual(rows[0]['links'][0]['resource'],rows[1]['links'][0]['resource'])
             self.assertNotEqual(rows[0]['links'][0]['ref'],rows[1]['links'][0]['ref'])
             self.assertEqual(audit(out)['nonzero_calibration_rows'],1)
+    def test_measurement_separator_preserves_records(self):
+        expected='[PRZEDMIAR]\r\nwo=1+1\t1\t2\t\r\nwo=3*4\t1\t12\r\n\r\n'
+        for body in ('\nwo=1+1\t1\t2\t\nwo=3*4\t1\t12\n',
+                     '\nwo=1+1\t1\t2\t\r\nwo=3*4\t1\t12\r\n\r\n',
+                     '\r\nwo=1+1\t1\t2\t\r\nwo=3*4\t1\t12'):
+            self.assertEqual(measurement_section(body),expected)
+
     def test_no_priced_rows_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             p,b=fixture(Path(tmp));b['engineering_review']['1']=None
