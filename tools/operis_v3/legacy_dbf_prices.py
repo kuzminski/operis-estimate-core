@@ -10,7 +10,10 @@ from collections import defaultdict,Counter
 from functools import lru_cache
 from decimal import Decimal as D
 from pathlib import Path
-from operis_pricing import native_observations,dec,sha,evidence,dateval,txt
+if __package__:
+    from .operis_pricing import native_observations,dec,sha,evidence,dateval,txt
+else:
+    from operis_pricing import native_observations,dec,sha,evidence,dateval,txt
 
 @lru_cache(maxsize=200000)
 def norm(s):
