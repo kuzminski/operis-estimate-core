@@ -62,6 +62,10 @@ working estimates. Do not require manual approval of routine variants.
    verified physical resource identities and explicitly justified unit
    norms. Do not invent catalogue norms or use unverified resource IDs.
    See docs/AGENT_AUTONOMOUS_WORKING_DELIVERY.md.
+   If paired detailed Norma PDFs exist but the ATH lacks RMS, use the
+   private evidence packet described in docs/AGENT_PDF_RMS_REFERENCE.md.
+   Reuse only independently identified resources and justified scenario norms;
+   printed effective norms and percentage/fixed totals need review.
    For missing physical resources, use source-bound SEKOCENBUD CM/CS
    queries with donor-packet --price-queries and select actual price_locator
    rows in INDIVIDUAL_SCENARIO. See docs/AGENT_SEKOCENBUD_RESOURCES.md.
