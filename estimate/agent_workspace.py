@@ -440,9 +440,12 @@ def apply_donors(job, choices, source_dir):
             report["technology_report_sha256"]=core.digest(technology)
         report["technology_assumptions"]=assumptions
         write(out/"donor-report.json",report)
-        write(out/"scope.template.json",dict(draft_sha256=selection["ath_sha256"],
+        template=dict(draft_sha256=selection["ath_sha256"],
             restored_sha256=report["output_sha256"],donor_report_sha256=core.digest(out/"donor-report.json"),
-            positions={str(r["ath_position"]):dict(scope_complete=False,reason="",required_materials=[],scope_completion_reason="") for r in selection["rows"]}))
+            positions={str(r["ath_position"]):dict(scope_complete=False,reason="",required_materials=[],scope_completion_reason="") for r in selection["rows"]})
+        write(out/"scope.template.json",template)
+        from estimate.agent_completion import scope_from_trace
+        write(out/"scope.agent.json",scope_from_trace(template,report))
 
 
 def pricing_target(s):
@@ -505,6 +508,10 @@ def deliver(job, scope, quotes=None, report_only=False):
                 "--library",out/"combined-rates.json","--scope",out/"scope.json",
                 "--profile",input_path(s,"profile"),"--output-dir",out)
             result=read(out/"delivery.json")
+            from estimate.agent_completion import completion_queue
+            queue=completion_queue(result,read(out/"scenario-pricing.json"),
+                read(artifact(s,"price_packet","price-packet.json")))
+            write(out/"completion-queue.json",queue)
             # Working estimate, not final financial certification. Keep the
             # original unpriced full-scope file and exact independent result.
             if not report_only and result["priced_positions"]>0:
@@ -522,15 +529,56 @@ def deliver(job, scope, quotes=None, report_only=False):
                 unpriced_ath=result["full_handoff"],valuation_csv="scenario-valuation.csv",
                 priced_positions=result["priced_positions"],total_positions=result["total_positions"],
                 partial_net=result["partial_net"],project_total=None,
-                review_tasks=result["tasks"],production_approved=False,
+                review_tasks=result["tasks"],completion_queue="completion-queue.json",production_approved=False,
                 native_financial_parity="OPEN_NONBLOCKING_FOR_WORKING_DRAFT",
                 calibration_note="Owner accepts the observed 0.01 PLN difference in the D fixture for development; no general rounding tolerance is established.",
-                mixed_export=primary=="PROBA_MIXED_WORKING.ath"))
+                mixed_export=primary=="PROBA_MIXED_WORKING.ath",report_only_requested=report_only))
             return
         native_tool("agent_delivery.py","--draft",artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath"),
             "--draft-report",artifact(s,"handoff","selection.json"),"--restored",restored,
             "--library",out/"combined-rates.json","--scope",out/"scope.json",
             "--profile",input_path(s,"profile"),"--origin",artifact(s,"native","native-origin.json"),"--output-dir",out)
+
+
+def finish_working(job, decisions=None, scope=None, quotes=None, report_only=None):
+    """Resume the donor workflow using already recorded decisions.
+
+    Each underlying stage commits atomically; the entire multi-stage call
+    is deliberately resumable rather than one transaction. Explicit prior
+    scope/quotes and price choices are never silently discarded.
+    """
+    s=load(job);check_active(s)
+    for rec in s["inputs"].values():verify(rec)
+    if "donor" not in s["active"]:raise ValueError("Apply donor decisions first")
+    active=s["active"]
+    if "delivery" in active:
+        if decisions is None and scope is None and quotes is None and report_only is None:
+            return status(job)
+        if scope is None:scope=artifact(s,"delivery","scope.json")
+        if quotes is None and "quotes.json" in active["delivery"]["files"]:
+            quotes=artifact(s,"delivery","quotes.json")
+        if report_only is None:
+            h=read(artifact(s,"delivery","working-handoff.json"))
+            # A zero-priced output is not evidence that report-only was requested.
+            report_only=h.get("report_only_requested",False)
+    if scope is None:
+        scope=artifact(s,"donor","scope.agent.json")
+    # Preflight the scope against the actual donor revision before writes.
+    spec=read(private(scope))
+    if (spec.get("restored_sha256")!=core.digest(pricing_target(s)) or
+        spec.get("donor_report_sha256")!=core.digest(artifact(s,"donor","donor-report.json")) or
+        spec.get("draft_sha256")!=read(artifact(s,"handoff","selection.json"))["ath_sha256"]):
+        raise ValueError("Scope must bind active donor and handoff")
+    if decisions is not None:private(decisions)
+    if quotes is not None:private(quotes)
+    if "price_packet" not in active:
+        price_packet(job)
+        s=load(job);check_active(s)
+    if decisions is not None or "rates" not in s["active"]:
+        decisions=decisions or artifact(s,"price_packet","price-choices.template.json")
+        resolve_prices(job,decisions)
+    deliver(job,scope,quotes,bool(report_only))
+    return status(job)
 
 
 def status(job):
@@ -566,6 +614,9 @@ def status(job):
         r=read(artifact(s,"delivery","delivery.json"))
         result["delivery"]={k:r[k] for k in ("state","priced_positions","total_positions","net","task_counts")}
         if "scenario_net" in r:result["delivery"].update(scenario_net=r["scenario_net"],partial_net=r["partial_net"])
+        if "completion-queue.json" in a["delivery"]["files"]:
+            q=read(artifact(s,"delivery","completion-queue.json"))
+            result["completion"]=q["counts"]
         if "working-handoff.json" in a["delivery"]["files"]:
             h=read(artifact(s,"delivery","working-handoff.json"))
             result["working_handoff"]={**h,"primary_ath":str(artifact(s,"delivery",h["primary_ath"]))}
@@ -603,6 +654,9 @@ def main():
     d=sub.add_parser("deliver");d.add_argument("--scope",type=Path,required=True)
     d.add_argument("--quotes",type=Path)
     d.add_argument("--report-only",action="store_true",help="Keep donor ATH unpriced even when scenario valuation is available")
+    f=sub.add_parser("finish-working",help="Resume donor valuation from recorded decisions")
+    f.add_argument("--decisions",type=Path);f.add_argument("--scope",type=Path)
+    f.add_argument("--quotes",type=Path);f.add_argument("--report-only",action=argparse.BooleanOptionalAction,default=None)
     a=p.parse_args();job=private(a.job)
     if a.command=="init":
         init(job,a.pdf,a.index,a.permission,a.archive,a.profile,a.authorization,a.context,a.native_probe,a.native_reference)
@@ -623,6 +677,7 @@ def main():
     elif a.command=="price-packet":price_packet(job)
     elif a.command=="resolve-prices":resolve_prices(job,a.decisions,a.authorization)
     elif a.command=="deliver":deliver(job,a.scope,a.quotes,a.report_only)
+    elif a.command=="finish-working":finish_working(job,a.decisions,a.scope,a.quotes,a.report_only)
     print(json.dumps(status(job),ensure_ascii=False,indent=2))
 
 
