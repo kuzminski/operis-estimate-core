@@ -154,9 +154,10 @@ def packet(db, target, expected_sha, limit=8, queries=None):
             rms[r['pair_id'], r['position_id']].append(dict(r))
         contexts = {(r['pair_id'],r['position_id']):r for r in con.execute('SELECT * FROM ath_position_context')}
         usable = []
+        resource_only = []
         for d in donors:
             ident = (d['pair_id'],d['position_id'])
-            if not all(key(d)) or not rms[ident] or ident not in contexts:
+            if not rms[ident] or ident not in contexts:
                 continue
             ctx = contexts[ident]
             # Keep topology and modifiers as evidence, not converted wf=5 fields.
@@ -174,7 +175,13 @@ def packet(db, target, expected_sha, limit=8, queries=None):
                 d['review_flags'].append('POSITION_MODIFIER_OR_EXTRA_BASIS')
             if len({x['rms_ref'] for x in links}) != len(links):
                 d['review_flags'].append('REPEATED_RMS_REFERENCE')
-            usable.append(d)
+            if all(key(d)):
+                usable.append(d)
+            else:
+                # Individual historical estimates can witness resource identity,
+                # never a catalogue norm or whole-position analogy.
+                d['review_flags'].append('RESOURCE_IDENTITY_ONLY_NO_CATALOG_BASIS')
+                resource_only.append(d)
     data = Path(target).read_bytes()
     rows = read_target(data)
     if queries is not None:
@@ -200,7 +207,7 @@ def packet(db, target, expected_sha, limit=8, queries=None):
         t['exact_basis_count'] = sum(x[3] in ('EXACT_ID_EDITION_UNIT','EXACT_ID_REVIEW') for x in ranked)
         t['candidates'] = [dict(tier=x[3], observation=x[4]) for x in ranked[:limit]]
         if query and 'resources' in query:
-            t['resource_candidates']=[resource_candidates(r,usable,limit) for r in query['resources']]
+            t['resource_candidates']=[resource_candidates(r,usable+resource_only,limit) for r in query['resources']]
     missing = [t for t in rows if not t['existing_rms']]
     result=dict(schema='operis.donor-candidates.v1', database_sha256=expected_sha.lower(),
                 target_sha256=digest(data), historical_sources=len(eligible), candidate_positions=len(usable),
