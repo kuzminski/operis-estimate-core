@@ -211,6 +211,31 @@ class ApplyTests(unittest.TestCase):
             decisions.write_text(json.dumps(d))
             with self.assertRaisesRegex(ValueError,'restricted to bedding'):apply(db,target,sha,p,decisions,root)
 
+    def test_individual_scenario_uses_explicit_norm_not_donor_norm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args=fixture(Path(tmp)); p=args[4]; d=json.loads(p.read_bytes())
+            spec=dict(pair_id='valid',donor_position='10',rms_ref='5',unit_norm='0.75',
+                calculation='1.5 units / 2 work units',evidence='synthetic source quantity')
+            d['choices']['1']=dict(mode='INDIVIDUAL_SCENARIO',scope_complete=False,
+                variant_reviewed=True,reason='individual operation',scope_evidence='synthetic BOQ',
+                review_note='scenario',individual_resources=[spec])
+            p.write_text(json.dumps(d))
+            data,r=apply(*args); masters,positions,_=inspect(data)
+            self.assertEqual(len(positions['1']['links']),1)
+            ref,link=positions['1']['links'][0]
+            self.assertEqual(link['il'],'1,50')
+            self.assertEqual(masters[ref]['na'],'material\t0\t')
+            self.assertEqual(r['modes'],{'INDIVIDUAL_SCENARIO':1})
+            self.assertEqual(r['trace'][0]['resources'][0]['norm_origin'],'AGENT_INDIVIDUAL_SCENARIO')
+            self.assertEqual(r['trace'][0]['resources'][0]['identity_provenance']['pair_id'],'valid')
+            self.assertEqual(r['new_scope_complete_declared'],0)
+            self.assertIn(b'\r\n\r\n[RMS ',data)
+            self.assertNotIn(b'KATSRC_KATAL',data)
+            spec['rms_ref']='6';p.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'absolute RMS'):apply(*args)
+            spec['rms_ref']='5';spec['evidence']='';p.write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError,'decision text'):apply(*args)
+
     def test_tampered_packet(self):
         with tempfile.TemporaryDirectory() as tmp:
             args=fixture(Path(tmp)); p=args[3]; d=json.loads(p.read_bytes());d['qualified_norms']=1;p.write_text(json.dumps(d))

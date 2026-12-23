@@ -124,8 +124,8 @@ def normalize(source, observation, *, fixed_materials=False):
                 source_description=pos['na'], resources=result, prices_included=False)
 
 
-def material_identity(source, observation, ref):
-    """Verify an observed physical material identity only, not its norm.
+def absolute_identity(source, observation, ref, *, material_only=False):
+    """Verify an observed absolute RMS identity only, not its norm.
     
     Historical modifiers and fixed amounts are deliberately irrelevant to
     this identity-only lookup. The original source, position and exact
@@ -145,15 +145,26 @@ def material_identity(source, observation, ref):
     if len(linked)!=1 or len(observed)!=1 or ref not in masters:
         raise ValueError('Unique linked material identity required')
     m=masters[ref]; o=observed[0]
-    if m.get('ty')!='M' or m.get('jm','').startswith('%\t'):
+    if m.get('ty') not in ('R','M','S') or m.get('jm','').startswith('%\t'):
+        raise ValueError('Expected absolute RMS, not a percentage resource')
+    if material_only and m['ty']!='M':
         raise ValueError('Replacement must be a physical material')
     if (m.get('ty'),m.get('na'),m.get('id'),m.get('jm')) != (o['type'],o['resource_name'],o['resource_id'],o['resource_unit']):
         raise ValueError('Database/source master mismatch')
     raw=linked[0]
     if (raw.get('nz'),raw.get('np'),raw.get('il')) != (o['norm_nz'],o['np'],o['amount_il']):
         raise ValueError('Database/source link mismatch')
-    return dict(name=m['na'],resource_id=m['id'],unit_raw=m['jm'],source_sha256=observation['source_sha256'],
+    return dict(type=m['ty'],name=m['na'],resource_id=m['id'],unit_raw=m['jm'],source_sha256=observation['source_sha256'],
                 pair_id=observation['pair_id'],source_position=observation['position_id'],rms_ref=ref)
+
+
+def material_identity(source, observation, ref):
+    try:
+        return absolute_identity(source, observation, ref, material_only=True)
+    except ValueError as exc:
+        if str(exc)=='Expected absolute RMS, not a percentage resource':
+            raise ValueError('Replacement must be a physical material') from exc
+        raise
 
 
 def main():

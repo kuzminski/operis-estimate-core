@@ -463,7 +463,7 @@ def resolve_prices(job, decisions, authorization=None):
             "--book",out/"price-book.json","--library",out/"rates.json","--report",out/"price-report.json")
 
 
-def deliver(job, scope, quotes=None):
+def deliver(job, scope, quotes=None, report_only=False):
     with revision(job,"delivery") as (s,out):
         copy_input(scope,out/"scope.json")
         # A second native restoration invalidates the scope review, even if
@@ -484,6 +484,28 @@ def deliver(job, scope, quotes=None):
                 "--selection",artifact(s,"handoff","selection.json"),
                 "--library",out/"combined-rates.json","--scope",out/"scope.json",
                 "--profile",input_path(s,"profile"),"--output-dir",out)
+            result=read(out/"delivery.json")
+            # Working estimate, not final financial certification. Keep the
+            # original unpriced full-scope file and exact independent result.
+            if not report_only and result["priced_positions"]>0:
+                native_tool("scenario_ath_probe.py","--source",out/result["full_handoff"],
+                    "--book",out/"scenario-book.json","--delivery",out/"delivery.json",
+                    "--output",out/"PROBA_MIXED_WORKING.ath","--report",out/"mixed-ath-report.json")
+                mixed=read(out/"mixed-ath-report.json")
+                if core.digest(out/"PROBA_MIXED_WORKING.ath")!=mixed["output_sha256"]:
+                    raise ValueError("Mixed working ATH digest mismatch")
+                primary="PROBA_MIXED_WORKING.ath"
+            else:
+                primary=result["full_handoff"]
+            write(out/"working-handoff.json",dict(schema="operis.working-handoff.v1",
+                primary_ath=primary,sha256=core.digest(out/primary),
+                unpriced_ath=result["full_handoff"],valuation_csv="scenario-valuation.csv",
+                priced_positions=result["priced_positions"],total_positions=result["total_positions"],
+                partial_net=result["partial_net"],project_total=None,
+                review_tasks=result["tasks"],production_approved=False,
+                native_financial_parity="OPEN_NONBLOCKING_FOR_WORKING_DRAFT",
+                calibration_note="Owner accepts the observed 0.01 PLN difference in the D fixture for development; no general rounding tolerance is established.",
+                mixed_export=primary=="PROBA_MIXED_WORKING.ath"))
             return
         native_tool("agent_delivery.py","--draft",artifact(s,"handoff","PROBA_INCOMPLETE_JOB.ath"),
             "--draft-report",artifact(s,"handoff","selection.json"),"--restored",restored,
@@ -524,6 +546,9 @@ def status(job):
         r=read(artifact(s,"delivery","delivery.json"))
         result["delivery"]={k:r[k] for k in ("state","priced_positions","total_positions","net","task_counts")}
         if "scenario_net" in r:result["delivery"].update(scenario_net=r["scenario_net"],partial_net=r["partial_net"])
+        if "working-handoff.json" in a["delivery"]["files"]:
+            h=read(artifact(s,"delivery","working-handoff.json"))
+            result["working_handoff"]={**h,"primary_ath":str(artifact(s,"delivery",h["primary_ath"]))}
     return result
 
 
@@ -557,6 +582,7 @@ def main():
     q.add_argument("--authorization",type=Path)
     d=sub.add_parser("deliver");d.add_argument("--scope",type=Path,required=True)
     d.add_argument("--quotes",type=Path)
+    d.add_argument("--report-only",action="store_true",help="Keep donor ATH unpriced even when scenario valuation is available")
     a=p.parse_args();job=private(a.job)
     if a.command=="init":
         init(job,a.pdf,a.index,a.permission,a.archive,a.profile,a.authorization,a.context,a.native_probe,a.native_reference)
@@ -576,7 +602,7 @@ def main():
     elif a.command=="apply-donors":apply_donors(job,a.choices,a.source_dir)
     elif a.command=="price-packet":price_packet(job)
     elif a.command=="resolve-prices":resolve_prices(job,a.decisions,a.authorization)
-    elif a.command=="deliver":deliver(job,a.scope,a.quotes)
+    elif a.command=="deliver":deliver(job,a.scope,a.quotes,a.report_only)
     print(json.dumps(status(job),ensure_ascii=False,indent=2))
 
 

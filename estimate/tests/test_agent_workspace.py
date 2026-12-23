@@ -240,6 +240,13 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(core.digest(self.get("delivery","PROBA_DONOR_UNPRICED_FULL.ath")),core.digest(self.get("donor","PROBA_DONOR_JOB.ath")))
         self.assertNotIn(b"KATSRC_KATAL",self.get("donor","PROBA_DONOR_JOB.ath").read_bytes())
         self.assertTrue(self.get("delivery","scenario-valuation.csv").exists())
+        h=ws.status(self.job)["working_handoff"]
+        self.assertTrue(h["mixed_export"])
+        self.assertEqual(h["sha256"],core.digest(self.get("delivery","PROBA_MIXED_WORKING.ath")))
+        self.assertIsNone(h["project_total"])
+        self.assertFalse(h["production_approved"])
+        self.assertEqual(h["priced_positions"],1)
+        self.assertIn(b"BRAK WYCENY",Path(h["primary_ath"]).read_bytes())
         probe=self.p/"PROBA_MIXED_WORKSPACE.ath"; probe_report=self.p/"probe.json"
         book=self.get("delivery","scenario-book.json")
         delivery=self.get("delivery","delivery.json")
@@ -270,6 +277,9 @@ class WorkspaceTests(unittest.TestCase):
         bad=self.p/"stale-donor-scope.json";ws.write(bad,scope)
         with self.assertRaises(Exception):ws.deliver(self.job,bad)
         self.assertEqual(ws.status(self.job),before)
+        ws.deliver(self.job,scope_path,report_only=True)
+        self.assertFalse(ws.status(self.job)["working_handoff"]["mixed_export"])
+        self.assertNotIn("PROBA_MIXED_WORKING.ath",ws.load(self.job)["active"]["delivery"]["files"])
         # A new donor revision must invalidate the old price book and delivery.
         choices["choices"]["2"]=dict(choice,mode="SCENARIO_ANALOGY",scope_complete=False)
         cp2=self.p/"donor-choice2.json";ws.write(cp2,choices)
@@ -292,6 +302,14 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(r["priced_positions"],2)
         self.assertEqual(r["scenario_net"],"228.60")
         self.assertIsNone(r["net"])
+        self.assertTrue(ws.status(self.job)["working_handoff"]["mixed_export"])
+        for item in scope["positions"].values():item["scope_complete"]=False
+        sp4=self.p/"donor-scope4.json";ws.write(sp4,scope)
+        ws.deliver(self.job,sp4)
+        h=ws.status(self.job)["working_handoff"]
+        self.assertFalse(h["mixed_export"])
+        self.assertEqual(h["priced_positions"],0)
+        self.assertIsNone(h["partial_net"])
 
     def test_reject_git_worktree(self):
         with self.assertRaisesRegex(ValueError,"outside Git"):ws.private(ws.REPO/"private-jobs")
