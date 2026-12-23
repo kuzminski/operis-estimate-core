@@ -122,24 +122,38 @@ def individual_resources(choice,t,paths,price_packet=None):
     resources=[]; identities=set()
     for i,spec in enumerate(specs,1):
         require(isinstance(spec,dict),'Invalid individual resource fields')
+        percentage='base_refs' in spec
         if 'price_locator' in spec:
-            require(set(spec)=={'price_locator','unit_norm','calculation','evidence'} and price_packet is not None,'Invalid price resource decision')
+            require(not percentage and set(spec)=={'price_locator','unit_norm','calculation','evidence'} and price_packet is not None,'Invalid price resource decision')
             from estimate.agent_price_resources import resolve
             identity,provenance=resolve(price_packet,t['position_id'],spec['price_locator'])
         else:
-            require(set(spec)=={'pair_id','donor_position','rms_ref','unit_norm','calculation','evidence'},'Invalid individual resource fields')
+            expected={'pair_id','donor_position','rms_ref','unit_norm','calculation','evidence'}
+            if percentage:expected.add('base_refs')
+            require(set(spec)==expected,'Invalid individual resource fields')
             o=resource_observation(t,spec['pair_id'],spec['donor_position'],spec['rms_ref'])
             require(paths[o['source_sha256']],'Original resource donor not available')
-            identity=absolute_identity(paths[o['source_sha256']][0],o,spec['rms_ref'])
+            identity=absolute_identity(paths[o['source_sha256']][0],o,spec['rms_ref'],percentage_only=percentage)
             provenance=dict(identity)
         norm=number(spec['unit_norm'])
         require(norm>0 and norm.as_tuple().exponent>=-12,'Invalid individual unit norm')
         key=(identity['type'],identity['name'],identity['resource_id'],identity['unit_raw'])
         require(key not in identities,'Duplicate individual resource identity')
         identities.add(key)
-        resources.append(dict(identity,ref=str(i),kind='absolute',unit_norm=str(norm),
-                              calculation=clean(spec['calculation']),norm_evidence=clean(spec['evidence']),
-                              identity_provenance=provenance,norm_origin='AGENT_INDIVIDUAL_SCENARIO'))
+        resource=dict(identity,ref=str(i),kind='percent' if percentage else 'absolute',unit_norm=str(norm),
+                      calculation=clean(spec['calculation']),norm_evidence=clean(spec['evidence']),
+                      identity_provenance=provenance,norm_origin='AGENT_INDIVIDUAL_SCENARIO')
+        if percentage:
+            bases=spec['base_refs']
+            require(isinstance(bases,list) and bool(bases) and all(isinstance(b,str) and b.isdecimal() for b in bases)
+                    and len(bases)==len(set(bases)),'Invalid explicit percentage base')
+            resource['base_refs']=bases
+        resources.append(resource)
+    percentages=[r for r in resources if r['kind']=='percent']
+    require(len(percentages)<=1,'Individual scenario supports one material percentage only')
+    if percentages:
+        materials={r['ref'] for r in resources if r['kind']=='absolute' and r['type']=='M'}
+        require(set(percentages[0]['base_refs'])<=materials,'Percentage base must contain physical materials only')
     return resources
 
 

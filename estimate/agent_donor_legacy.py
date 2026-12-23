@@ -178,7 +178,7 @@ def normalize(source, observation, *, fixed_materials=False, allow_effective_nor
                 source_description=pos['na'], resources=result, prices_included=False)
 
 
-def absolute_identity(source, observation, ref, *, material_only=False):
+def absolute_identity(source, observation, ref, *, material_only=False, percentage_only=False):
     """Verify an observed absolute RMS identity only, not its norm.
     
     Historical modifiers and fixed amounts are deliberately irrelevant to
@@ -204,12 +204,18 @@ def absolute_identity(source, observation, ref, *, material_only=False):
         from estimate.agent_donor_wf5 import canonical_master, verify_link
         verify_link(ref,linked[0],m,o,observation)
         ident=canonical_master(m)
-        if ident['type'] not in ('R','M','S'):raise ValueError('Expected absolute RMS, not a percentage resource')
+        if percentage_only:
+            if ident['type']!='M\t1' or not ident['unit_raw'].startswith('%\t'):
+                raise ValueError('Expected percentage material identity')
+        elif ident['type'] not in ('R','M','S'):raise ValueError('Expected absolute RMS, not a percentage resource')
         if material_only and ident['type']!='M':raise ValueError('Replacement must be a physical material')
         return dict(ident,source_sha256=observation['source_sha256'],pair_id=observation['pair_id'],
                     source_position=observation['position_id'],rms_ref=ref,source_format='5')
     ident=legacy_identity(m)
-    if ident['type'] not in ('R','M','S') or ident['unit_raw'].startswith('%\t'):
+    if percentage_only:
+        if ident['type']!='M\t1' or not ident['unit_raw'].startswith('%\t'):
+            raise ValueError('Expected percentage material identity')
+    elif ident['type'] not in ('R','M','S') or ident['unit_raw'].startswith('%\t'):
         raise ValueError('Expected absolute RMS, not a percentage resource')
     if material_only and ident['type']!='M':
         raise ValueError('Replacement must be a physical material')
