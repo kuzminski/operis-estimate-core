@@ -26,6 +26,59 @@ class ReferenceTests(unittest.TestCase):
         self.assertIn('QUANTITY_MISMATCH',r['positions'][0]['issues'])
         self.assertIn('RMS_SIGNATURE_MISMATCH',r['positions'][0]['issues'])
 
+    def test_grouped_blind_quantity_does_not_match_numeric_prefix(self):
+        for quantity in ('2 000,000','2\u00a0000,000','2\u202f000,000','2 000.000'):
+            with self.subTest(quantity=quantity):
+                blind=BLIND.replace('Razem pozycja 1    2.000',
+                                    'Razem pozycja 1    '+quantity)
+                r=compare(ATH,BOQ,blind,PRICED)
+                self.assertEqual(r['positions'][0]['blind']['quantity'],'2000.000')
+                self.assertIn('QUANTITY_MISMATCH',r['positions'][0]['issues'])
+                self.assertEqual(r['summary']['quantity_agreement'],0)
+
+    def test_grouped_boq_and_blind_quantities_can_match_ath(self):
+        for quantity in ('2 000,000','2\u00a0000,000','2\u202f000,000',
+                         '2 000.000','2 000','2000,000'):
+            with self.subTest(quantity=quantity):
+                ath=ATH.replace(b'ob=2\n',b'ob=2000\n')
+                boq=BOQ.replace('RAZEM  2.000','RAZEM  '+quantity)
+                blind=BLIND.replace('Razem pozycja 1    2.000',
+                                    'Razem pozycja 1    '+quantity)
+                r=compare(ath,boq,blind,PRICED)
+                self.assertEqual(r['summary']['quantity_agreement'],1)
+                self.assertEqual(r['positions'][0]['issues'],[])
+
+    def test_incomplete_or_ambiguous_blind_total_is_rejected(self):
+        for quantity in ('2.000abc','2,000,000','2.000.000','2 00,000',
+                         '2  000,000','2\t000,000','2.000 3.000',
+                         '2e3','2.','2,','2.000 m',''):
+            with self.subTest(quantity=quantity):
+                blind=BLIND.replace('Razem pozycja 1    2.000',
+                                    'Razem pozycja 1    '+quantity)
+                with self.assertRaisesRegex(ValueError,'BLIND position 1: unsupported total quantity'):
+                    compare(ATH,BOQ,blind,PRICED)
+
+    def test_priced_total_columns_are_not_physical_quantities(self):
+        priced=PRICED.replace('Razem pozycja 1    2.000',
+                              'Razem pozycja 1    2 000,00    10,20    -2,00')
+        r=compare(ATH,BOQ,BLIND,priced)
+        self.assertEqual(r['summary']['quantity_agreement'],1)
+        self.assertEqual(r['summary']['prices_imported'],0)
+        for total in ('2.000abc','2.000 10.00oops','2.000 10,',''):
+            with self.subTest(total=total):
+                priced=PRICED.replace('Razem pozycja 1    2.000',
+                                      'Razem pozycja 1    '+total)
+                with self.assertRaisesRegex(ValueError,'PRICED position 1: unsupported total layout'):
+                    compare(ATH,BOQ,BLIND,priced)
+
+    def test_invalid_nonfinal_total_cannot_disappear(self):
+        ath=ATH+ATH[ATH.index(b'[POZYCJA]'):].replace(b'id=8',b'id=9').replace(b'nu=1',b'nu=2')
+        second=lambda s: s.replace(' 1 KNR',' 2 KNR').replace('Razem pozycja 1','Razem pozycja 2')
+        blind=BLIND.replace('Razem pozycja 1    2.000','Razem pozycja 1    2.000junk')
+        with self.assertRaisesRegex(ValueError,'BLIND position 1: unsupported total quantity'):
+            compare(ath,BOQ+second(BOQ),blind+second(BLIND),
+                    PRICED+second(PRICED.split('\n',1)[1]))
+
     def test_missing_rms_kept(self):
         r=compare(ATH,BOQ,BLIND.split('-- Robocizna --')[0]+'Razem pozycja 1  2.000\n',PRICED)
         self.assertIn('NO_PRINTED_RMS',r['positions'][0]['issues'])

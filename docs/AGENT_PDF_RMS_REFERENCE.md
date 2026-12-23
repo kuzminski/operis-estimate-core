@@ -13,6 +13,12 @@ document must have the detailed unit-rate calculation section. No OCR.
 Unsupported layouts and inconsistent position numbering fail explicitly.
 Every recognized position header must belong to exactly one recognized total;
 an extra or truncated final position is rejected, including after a page break.
+BOQ and blind totals must contain a complete physical quantity, not merely
+a numeric prefix. Ungrouped decimals and three-digit groups separated by
+single spaces (including nonbreaking or narrow nonbreaking spaces) are
+supported. Malformed or ambiguous quantities are rejected, not truncated.
+Priced unit-rate totals can contain multiple numeric columns; these are
+checked for numeric layout but are not interpreted as physical quantities.
 Resource-like lines with unsupported units or numeric layouts remain explicit
 unclassified notes, never extensions of a previous resource name. Ambiguous
 numeric or multi-column continuations are conservatively flagged for review.

@@ -13,8 +13,10 @@ NUM = r'\d+(?:[.,]\d+)?'
 UNITS = r'(?:r-g|m-g|m[23]?|kg|dm3|%|szt\.?|kpl\.?|t|100|l|km|mb|zł|odc\.?)'
 GROUPS = {'Robocizna': 'R', 'Materiały': 'M', 'Sprzęt': 'S'}
 MARKER = re.compile(r'-- (Robocizna|Materiały|Sprzęt) --')
-TOTAL = re.compile(r'Razem pozycja\s+(\d+)[ \t]+('+NUM+r')')
-BOQ_TOTAL = re.compile(r'(?m)^[ \t]*RAZEM[ \t]+('+NUM+r')[ \t]*$')
+# Capture the entire total line, never just a numeric prefix.
+TOTAL = re.compile(r'(?m)(?:^|(?<=\f))[ \t]*Razem pozycja[ \t]+(\d+)(?=[ \t\r\n\f]|$)[ \t]*([^\r\n\f]*)')
+GROUPED_NUM = r'[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+(?:[.,][0-9]+)?'
+BOQ_TOTAL = re.compile(r'(?m)(?:^|(?<=\f))[ \t]*RAZEM[ \t]+('+NUM+'|'+GROUPED_NUM+r')[ \t]*(?=\r?$|\f)')
 START = re.compile(r'(?m)(?:^|(?<=\f))[ \t]*(\d+)[ \t]+[^\n\f]*\n[ \t]*d\.\d')
 CODE = re.compile(r'^([0-9][0-9A-Za-z_./-]*)(?:[ \t]{2,}|$)')
 OVERHEAD = re.compile(r'^\s*(?:Koszty pośrednie od|Koszty zakupu od|Zysk od)')
@@ -25,6 +27,28 @@ def dec(value):
     if not re.fullmatch(NUM, value):
         raise ValueError('Unsupported printed decimal')
     return Decimal(value.replace(',', '.'))
+
+
+def total_quantity(value, label, number):
+    """Read one complete quantity, with unambiguous three-digit grouping."""
+    value = value.strip(' \t')
+    if re.fullmatch(GROUPED_NUM, value):
+        value = re.sub(r'[ \u00a0\u202f]', '', value)
+    if not re.fullmatch(NUM, value):
+        raise ValueError(f'{label} position {number}: unsupported total quantity')
+    return str(dec(value))
+
+
+def detailed_total_value(value, priced, number):
+    if not priced:
+        return total_quantity(value, 'BLIND', number)
+    # The priced unit-rate print can have several monetary columns. These
+    # are not BOQ quantities; validate the numeric layout without importing
+    # or interpreting the columns as physical quantities.
+    cell = r'[+-]?(?:'+NUM+'|'+GROUPED_NUM+')'
+    if not re.fullmatch(cell+r'(?:[ \t]+'+cell+r')*', value.strip(' \t')):
+        raise ValueError(f'PRICED position {number}: unsupported total layout')
+    return None
 
 
 def compact(text):
@@ -76,6 +100,7 @@ def blocks(text, priced=False):
         number = int(end[1]); block = text[start:end.start()]
         if number in result or number != len(result)+1:
             raise ValueError('Duplicate or discontinuous printed position totals')
+        quantity = detailed_total_value(end[2], priced, number)
         first = position_header(block, number, 'PRICED' if priced else 'BLIND')
         page = text.count('\f',0,start+first)+1
         body = block[first:]; marker = MARKER.search(body)
@@ -106,7 +131,7 @@ def blocks(text, priced=False):
                 # An unsupported resource row also breaks continuation ownership.
                 notes.append(line.strip())
                 current = None
-        result[number] = dict(page=page, header=header, rows=rows, notes=notes, quantity=None if priced else str(dec(end[2])))
+        result[number] = dict(page=page, header=header, rows=rows, notes=notes, quantity=quantity)
         start = end.end()
     reject_unconsumed_positions(text, start, 'PRICED' if priced else 'BLIND')
     if not result:
@@ -169,7 +194,7 @@ def boq_blocks(text):
     for end in BOQ_TOTAL.finditer(text):
         n=len(out)+1; body=text[start:end.start()]
         at=position_header(body,n,'BOQ')
-        out[n]=dict(header=body[at:],page=text.count('\f',0,start+at)+1,quantity=str(dec(end[1])))
+        out[n]=dict(header=body[at:],page=text.count('\f',0,start+at)+1,quantity=total_quantity(end[1],'BOQ',n))
         start=end.end()
     reject_unconsumed_positions(text,start,'BOQ')
     return out
