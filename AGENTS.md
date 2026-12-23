@@ -6,8 +6,10 @@ engineering decisions and iterates on evidence. Return the best genuine ATH
 and concise exceptions, including a priced subset only if clearly separate
 from the full handoff. Never equate subset net with the job total.
 
-When the user asks for an ATH from a BOQ, the default is a native catalog
-workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
+When the user asks for an ATH from a BOQ, default to the autonomous
+workspace, using catalog references and historical donors first. Native
+Norma is an optional enrichment/acceptance path, not a prerequisite for
+working estimates. Do not require manual approval of routine variants.
 
 1. Read the actual PDF pages (images for scanned pages). Preserve all rows,
    quantities, units, supplied basis codes and conflicts. Create the page
@@ -46,6 +48,10 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    For compound fixed-count material variants, independently verified
    cross-donor substitutions and geometry-bound bedding conversions, use
    docs/AGENT_VARIANTS_AND_KST_BRIDGE.md. Never scale old fixed totals.
+   If no complete donor norm is available, use INDIVIDUAL_SCENARIO with
+   verified physical resource identities and explicitly justified unit
+   norms. Do not invent catalogue norms or use unverified resource IDs.
+   See docs/AGENT_AUTONOMOUS_WORKING_DELIVERY.md.
    Use the isolated KST acquisition queue and hardened V1 converter only
    in a licensed dedicated Windows session; do not attach existing Norma.
 4. For prices, prefer the user-supplied licensed RMS price source. Read legacy
@@ -66,11 +72,12 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    scenario scope only after review; explicit completion reason is required
    for an earlier incomplete donor. Scenario totals belong in JSON/CSV,
    not a claimed native catalogue total. Keep the full unpriced ATH intact.
-   See docs/AGENT_SCENARIO_PRICING.md. An explicitly requested mixed-price
-   ATH format probe may use the private scenario-book.json and delivery
-   bindings via docs/AGENT_SCENARIO_ATH_CALIBRATION.md. Do not treat the
-   probe as a qualified project total; native shared-master recalculation
-   and save/reopen acceptance are still required. For native jobs without a donor stage,
+   See docs/AGENT_SCENARIO_PRICING.md. Donor delivery now automatically
+   produces a full-scope mixed-price working ATH if at least one operation
+   is priced. Return the primary ATH in working-handoff.json and the review
+   queue. Use --report-only for an unpriced handoff. The owner's acceptance
+   of the observed one-cent fixture discrepancy permits working deployment,
+   not a general financial tolerance or a certified project total. For native jobs without a donor stage,
    resume via native_job_resume and price via native_full_pricing; use the
    explicit native Kz group for the tested single-group contract. Read back
    every output ATH and compare identities, source scope, RMS and amounts.
