@@ -95,6 +95,21 @@ class DonorV2Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Invalid resource type'):
                 packet(db,target,digest(db.read_bytes()),queries={'1':dict(resources=[dict(terms=['lab'],reason='test',type='X')])})
 
+    def test_uncatalogued_position_can_witness_resource_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target=fixture(Path(tmp))
+            with closing(sqlite3.connect(db)) as con, con:
+                con.execute("UPDATE positions SET publisher='',catalog_type='',catalog_no='',position_no='' WHERE pair_id='valid'")
+            query={'1':dict(resources=[dict(terms=['lab'],reason='individual identity',type='R')])}
+            r=packet(db,target,digest(db.read_bytes()),8,query)
+            row=r['rows'][0]
+            self.assertEqual(r['candidate_positions'],0)
+            self.assertEqual(row['candidates'],[])
+            self.assertEqual(row['exact_basis_count'],0)
+            self.assertEqual(row['resource_candidates'][0]['unique_identity_count'],1)
+            self.assertIn('RESOURCE_IDENTITY_ONLY_NO_CATALOG_BASIS',row['resource_candidates'][0]['matches'][0]['observation']['review_flags'])
+            self.assertEqual(r['qualified_norms'],0)
+
     def test_digest_mismatch_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             db,target=fixture(Path(tmp))
