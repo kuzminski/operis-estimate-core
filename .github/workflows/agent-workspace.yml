@@ -25,6 +25,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements-agent.txt
       - run: python -m unittest -v estimate.tests.test_agent_workspace
+      - run: python -m unittest -v estimate.tests.test_agent_pdf_intake
   source-only:
     runs-on: ubuntu-latest
     steps:
