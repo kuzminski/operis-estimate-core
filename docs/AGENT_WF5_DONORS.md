@@ -35,3 +35,32 @@ link fields in the context ledger.
 Use the existing price packet and delivery workflow afterwards. Read back the
 new ATH, preserve the complete BOQ scope, and record native Norma acceptance
 separately. Do not copy the historical valuation or publish private sources.
+
+
+## Extended wf=4 and related source families
+
+A newer Norma export can still declare wf=4 while using typed master
+records (R/M/S with a zero flag) and a four-field position quantity. Its RMS
+links still use the legacy three-field norm and scalar np flag, not wf=5
+local link IDs. The adapter verifies the original layout rather than changing
+the header. For this variant, or modified legacy positions, use explicit
+scenario mode and a documented effective-norm reason. Transfer only norms
+whose quantity reconciles to the source, including bounded Decimal
+addition/multiplication when the stored result agrees. Do not infer hidden
+modifiers from the final amount. Legacy material percentage bases consist
+only of the physical material links flagged np=1; independent np=0 resources
+do not contribute to that base.
+
+Native custom materials may have an empty catalogue code with a supported
+native flag. Preserve the code and name as stored; identity validation is
+separate from full-position norm qualification.
+
+For private donor imports, preserve the original source bytes, exact section
+and link witnesses, SHA-256, historical values and the prior database.
+Identify genuine same-investment complementary documents in the optional
+`reference_source_family(pair_id, family_id, relationship)` table; such a
+family receives one vote in technology-default comparisons, with conflicting
+observations abstaining. Files remain separately searchable donors. A
+trusted-designer label records the owner's assessment, not normative approval
+or extra votes. The private databases and original source documents are not
+repository assets.
