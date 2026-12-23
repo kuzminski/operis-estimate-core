@@ -64,6 +64,36 @@ class LegacyDBFTests(unittest.TestCase):
                 self.assertEqual([x["locator"] for x in result["candidates"]],["iron"])
         self.assertIsNotNone(specification("Mufa PVC fi 80 mm","Mufa PVC fi 80 mm"))
 
+    def test_fitting_refinements_inherit_nominal_size_constraints(self):
+        for shape in ("trójnik","kolano","redukcja","tuleja","mufa","króciec","nasuwka"):
+            for prefix in ("kształtki żeliwne - ",""):
+                with self.subTest(shape=shape,prefix=prefix):
+                    material=prefix+shape+" żeliwny 80 mm"
+                    wrong=shape+" żeliwny fi 100 mm"
+                    bare_wrong=shape+" żeliwny 100 mm"
+                    right=shape+" żeliwny fi 80 mm"
+                    self.assertIsNone(specification(material,wrong))
+                    self.assertIsNone(specification(material,bare_wrong))
+                    self.assertIsNone(specification(right,bare_wrong))
+                    self.assertIsNotNone(specification(material,right))
+                    self.assertFalse(specification(material,right)["dimension_unconfirmed"])
+                    self.assertTrue(specification(material,shape+" żeliwny")["dimension_unconfirmed"])
+                    master=dict(ty="M\t0",id="100\t2\t",jm="szt.\t020",na=material+"\t0\t")
+                    row=dict(table="CM",type="M",unit_code="020",code="100",price="12.34")
+                    rejected=[dict(row,name=wrong,locator="wrong"),dict(row,name=bare_wrong,locator="bare")]
+                    self.assertEqual(candidates(master,rejected,"ZP"),dict(status="NO_MATCH",candidates=[]))
+                    result=candidates(master,rejected+[dict(row,name=right,locator="right")],"ZP")
+                    self.assertEqual([x["locator"] for x in result["candidates"]],["right"])
+        self.assertIsNone(specification("kształtki żeliwne - trójnik 80 mm",
+                                        "Kształtki żeliwne - trójnik fi 100 mm"))
+
+    def test_refined_stub_inherits_technology_constraints(self):
+        material="kształtki PE - króciec fi 80 mm"
+        self.assertIsNone(specification(material,"Króciec PVC fi 80 mm"))
+        self.assertIsNone(specification(material,"Króciec PE fi 80 mm do gazu"))
+        self.assertIsNone(specification(material,"Króciec PE fi 80 mm","montaż elektrooporowy"))
+        self.assertIsNotNone(specification(material,"Króciec PE elektrooporowy fi 80 mm","montaż elektrooporowy"))
+
     def test_actual_material_identity_conflicts(self):
         self.assertIsNone(specification('kształtki żeliwne "F" fi 80 mm',"Kształtka silikatowa 80 mm"))
         self.assertIsNone(specification("obudowy żeliwne do zasuw fi 80 mm","Obudowa bezpieczników 80"))
