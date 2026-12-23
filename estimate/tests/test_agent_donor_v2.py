@@ -69,6 +69,32 @@ class DonorV2Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Unknown targeted'):
                 packet(db,target,digest(db.read_bytes()),8,{'999':dict(terms=['inst'],reason='test')})
 
+    def test_resource_queries_are_independent_and_match_one_resource(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target=fixture(Path(tmp))
+            target.write_bytes(target.read_bytes().replace(b'1 0001-01\t1\t0001-01',b'2 0002-01\t2\t0002-01').replace(b'install fitting',b'unrelated'))
+            with closing(sqlite3.connect(db)) as con, con:
+                for ref,typ,name,unit in [('6','M','pipe PE 63','m\t040'),('7','M','elbow PE 90','szt.\t020'),('8','M','pipe auxiliary','%\t147')]:
+                    con.execute('INSERT INTO position_rms VALUES(?,?,?,?,?,?,?,?,?,?)',('valid','10',ref,typ,name,ref,unit,'1\t0\t1','1','3'))
+                links=[dict(rms_ref=ref,line=12+i,fields=[]) for i,ref in enumerate(('5','6','7','8'))]
+                con.execute("UPDATE ath_position_context SET rms_fields_json=? WHERE pair_id='valid'",(json.dumps(links),))
+            queries={'1':dict(resources=[
+                dict(terms=['lab'],type='R',reason='labor'),
+                dict(terms=['pipe','63'],type='M',unit_raw='m\t040',reason='pipe'),
+                dict(terms=['pipe','90'],type='M',reason='must not combine two resources'),
+                dict(terms=['auxiliary'],type='M',reason='must exclude percentage')])}
+            row=packet(db,target,digest(db.read_bytes()),1,queries)['rows'][0]
+            self.assertEqual(row['candidates'],[])
+            self.assertEqual([x['unique_identity_count'] for x in row['resource_candidates']],[1,1,0,0])
+            self.assertEqual(row['resource_candidates'][1]['matches'][0]['rms_ref'],'6')
+            self.assertEqual(row['resource_candidates'][0]['matches'][0]['observation']['pair_id'],'valid')
+
+    def test_resource_query_invalid_type(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db,target=fixture(Path(tmp))
+            with self.assertRaisesRegex(ValueError,'Invalid resource type'):
+                packet(db,target,digest(db.read_bytes()),queries={'1':dict(resources=[dict(terms=['lab'],reason='test',type='X')])})
+
     def test_digest_mismatch_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             db,target=fixture(Path(tmp))
