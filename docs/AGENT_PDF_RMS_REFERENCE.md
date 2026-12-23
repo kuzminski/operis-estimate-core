@@ -11,7 +11,13 @@ supported layout is the observed numbered Norma print with a final RAZEM
 for BOQ rows, numbered detailed totals, and R/M/S sections; the priced
 document must have the detailed unit-rate calculation section. No OCR.
 Unsupported layouts and inconsistent position numbering fail explicitly.
-This is not a general PDF table recognizer.
+Every recognized position header must belong to exactly one recognized total;
+an extra or truncated final position is rejected, including after a page break.
+Resource-like lines with unsupported units or numeric layouts remain explicit
+unclassified notes, never extensions of a previous resource name. Ambiguous
+numeric or multi-column continuations are conservatively flagged for review.
+Any unclassified lines prevent full RMS signature agreement and percentage
+base reconciliation for the position. This is not a general PDF table recognizer.
 
 The packet preserves position IDs, ordered quantities, printed row
 signatures, names, expressions, page/header anchors and review flags.

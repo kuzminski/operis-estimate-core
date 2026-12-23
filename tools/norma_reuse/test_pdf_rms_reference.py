@@ -35,6 +35,83 @@ class ReferenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare(ATH,BOQ,BLIND.replace('Razem pozycja 1','Razem pozycja 2'),PRICED)
 
+    def test_unsupported_resource_rows_stay_open_in_both_prints(self):
+        for blind_row, priced_row in (
+            ('456      Other material    ha    0.5000',
+             '456      Other material    ha    0.5000  6.00  3.0000'),
+            ('Uncoded material ha 0.5000',
+             'Uncoded material ha 0.5000 6.00 3.0000'),
+            ('456      Other material    kg    -0.5000',
+             '456      Other material    kg    -0.5000  6.00  -3.0000'),
+        ):
+            with self.subTest(blind_row=blind_row):
+                anchor='    0000000  materiały pomocnicze'
+                a=BLIND.replace(anchor,'    '+blind_row+'\n    orphaned continuation\n'+anchor)
+                b=PRICED.replace(anchor,'    '+priced_row+'\n    orphaned continuation\n'+anchor)
+                r=compare(ATH,BOQ,a,b)
+                p=r['positions'][0]
+                self.assertIn('UNCLASSIFIED_PRINT_LINES',p['issues'])
+                self.assertEqual(p['status'],'PRINT_CONFLICT_REVIEW')
+                self.assertEqual(r['summary']['signature_agreement'],0)
+                self.assertEqual(p['blind']['notes'],[blind_row,'orphaned continuation'])
+                self.assertEqual(p['priced_reference']['notes'],[priced_row,'orphaned continuation'])
+                self.assertEqual(p['blind']['rows'][1]['name_parts'],['Example material'])
+                self.assertEqual(r['summary']['percentage_arithmetic'],
+                                 {'PERCENTAGE_BASE_INCOMPLETE_REVIEW':1})
+
+    def test_unsupported_row_in_one_print_blocks_agreement(self):
+        for index in (1,2):
+            with self.subTest(index=index):
+                prints=[BOQ,BLIND,PRICED]
+                prints[index]=prints[index].replace('    0000000  materiały pomocnicze',
+                    '    456      Unknown material    ha    1.0\n    0000000  materiały pomocnicze')
+                r=compare(ATH,*prints)
+                self.assertIn('UNCLASSIFIED_PRINT_LINES',r['positions'][0]['issues'])
+                self.assertEqual(r['summary']['signature_agreement'],0)
+                self.assertEqual(r['summary']['percentage_arithmetic'],
+                                 {'PERCENTAGE_BASE_INCOMPLETE_REVIEW':1})
+
+    def test_real_name_and_expression_continuations_remain_supported(self):
+        anchor='    0000000  materiały pomocnicze'
+        a=BLIND.replace(anchor,'    wrapped material name\n    1+1=\n'+anchor)
+        b=PRICED.replace(anchor,'    wrapped material name\n    1+1=\n'+anchor)
+        r=compare(ATH,BOQ,a,b)
+        row=r['positions'][0]['blind']['rows'][1]
+        self.assertEqual(row['name_parts'],['Example material','wrapped material name'])
+        self.assertEqual(row['continuation'],['wrapped material name','1+1='])
+        self.assertEqual(row['expression_status'],'DISPLAY_ROUNDING_RECONCILED')
+        self.assertEqual(r['summary']['signature_agreement'],1)
+        self.assertEqual(r['positions'][0]['issues'],[])
+
+    def test_unconsumed_position_rejected_in_each_print(self):
+        tail=' 2 KNR 9-99      Extra task    m\n d.1.2 0001-01\n    -- Materiały --\n    123      Extra material    kg    2.0000\n'
+        for index,label in enumerate(('BOQ','BLIND','PRICED')):
+            for separator in ('','\f'):
+                with self.subTest(label=label,separator=separator):
+                    prints=[BOQ,BLIND,PRICED]
+                    prints[index]+=separator+tail
+                    with self.assertRaisesRegex(ValueError,label+' position header without recognized total: 2'):
+                        compare(ATH,*prints)
+
+    def test_extra_header_before_recognized_total_rejected(self):
+        header=' 2 KNR 9-99      Extra task    m\n d.1.2 0001-01\n'
+        for index,label in enumerate(('BOQ','BLIND','PRICED')):
+            with self.subTest(label=label):
+                prints=[BOQ,BLIND,PRICED]
+                prints[index]=prints[index].replace(' 1 KNR',header+' 1 KNR')
+                with self.assertRaisesRegex(ValueError,label+' position header not unique or unmatched'):
+                    compare(ATH,*prints)
+
+    def test_two_complete_positions_remain_supported(self):
+        ath=ATH+ATH[ATH.index(b'[POZYCJA]'):].replace(b'id=8',b'id=9').replace(b'nu=1',b'nu=2')
+        second=lambda s: s.replace(' 1 KNR',' 2 KNR').replace('Razem pozycja 1','Razem pozycja 2')
+        r=compare(ath,BOQ+'\f'+second(BOQ),BLIND+'\f'+second(BLIND),
+                  PRICED+'\f'+second(PRICED.split('\n',1)[1]))
+        self.assertEqual(r['summary']['positions'],2)
+        self.assertEqual(r['summary']['signature_agreement'],2)
+        self.assertEqual(r['summary']['quantity_agreement'],2)
+        self.assertEqual(r['positions'][1]['blind']['page'],2)
+
     def test_fixed_total_is_not_transferable_norm(self):
         row=dict(type='M',unit='kg',displayed_norm='5.0000',name_parts=[],continuation=['2*5='])
         self.assertEqual(expr_check(row,'2'),'FIXED_TOTAL_CANDIDATE_REVIEW')

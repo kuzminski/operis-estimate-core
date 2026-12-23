@@ -15,7 +15,7 @@ GROUPS = {'Robocizna': 'R', 'Materiały': 'M', 'Sprzęt': 'S'}
 MARKER = re.compile(r'-- (Robocizna|Materiały|Sprzęt) --')
 TOTAL = re.compile(r'Razem pozycja\s+(\d+)[ \t]+('+NUM+r')')
 BOQ_TOTAL = re.compile(r'(?m)^[ \t]*RAZEM[ \t]+('+NUM+r')[ \t]*$')
-START = re.compile(r'(?m)^[ \t]*(\d+)[ \t]+[^\n]*\n[ \t]*d\.\d')
+START = re.compile(r'(?m)(?:^|(?<=\f))[ \t]*(\d+)[ \t]+[^\n\f]*\n[ \t]*d\.\d')
 CODE = re.compile(r'^([0-9][0-9A-Za-z_./-]*)(?:[ \t]{2,}|$)')
 OVERHEAD = re.compile(r'^\s*(?:Koszty pośrednie od|Koszty zakupu od|Zysk od)')
 EXPR = re.compile(r'[\d.,+*\s]+(?:=[\d.,+*\s]*)+=?')
@@ -42,6 +42,27 @@ def skip(line):
             or re.fullmatch(r'\s*ry\s+zł\s+zł\s*',line))
 
 
+def resource_like(line):
+    """Treat ambiguous column or numeric lines as unresolved, not name text."""
+    stripped = line.strip()
+    return bool(CODE.match(stripped)
+                or re.search(r'(?:\t| {2,})\S', stripped)
+                or re.search(r'(?:^|\s)[+-]?\d[\d.,]*(?:[eE][+-]?\d+)?$', stripped))
+
+
+def position_header(block, number, label):
+    starts = list(START.finditer(block))
+    if len(starts) != 1 or int(starts[0][1]) != number:
+        raise ValueError(f'{label} position header not unique or unmatched: {number}')
+    return starts[0].start()
+
+
+def reject_unconsumed_positions(text, start, label):
+    remaining = [m[1] for m in START.finditer(text, start)]
+    if remaining:
+        raise ValueError(f'{label} position header without recognized total: {", ".join(remaining)}')
+
+
 def blocks(text, priced=False):
     if priced:
         marker = 'KALKULACJA SZCZEGÓŁOWA CEN JEDNOSTKOWYCH POZYCJI'
@@ -55,10 +76,8 @@ def blocks(text, priced=False):
         number = int(end[1]); block = text[start:end.start()]
         if number in result or number != len(result)+1:
             raise ValueError('Duplicate or discontinuous printed position totals')
-        starts = [m for m in START.finditer(block) if int(m[1]) == number]
-        if len(starts) != 1:
-            raise ValueError('Position header not unique: '+str(number))
-        first = starts[0].start(); page = text.count('\f',0,start+first)+1
+        first = position_header(block, number, 'PRICED' if priced else 'BLIND')
+        page = text.count('\f',0,start+first)+1
         body = block[first:]; marker = MARKER.search(body)
         boundary = marker.start() if marker else len(body)
         header = body[:boundary]
@@ -78,14 +97,18 @@ def blocks(text, priced=False):
                 if priced:
                     current['_printed_price']=match[3]; current['_printed_cost']=match[4]
                 rows.append(current)
-            elif current is not None:
+            elif current is not None and EXPR.fullmatch(line.strip()):
                 current['continuation'].append(line.strip())
-                if not EXPR.fullmatch(line.strip()):
-                    current['name_parts'].append(line.strip())
+            elif current is not None and not resource_like(line):
+                current['continuation'].append(line.strip())
+                current['name_parts'].append(line.strip())
             else:
+                # An unsupported resource row also breaks continuation ownership.
                 notes.append(line.strip())
+                current = None
         result[number] = dict(page=page, header=header, rows=rows, notes=notes, quantity=None if priced else str(dec(end[2])))
         start = end.end()
+    reject_unconsumed_positions(text, start, 'PRICED' if priced else 'BLIND')
     if not result:
         raise ValueError('No detailed positions')
     return result
@@ -145,12 +168,10 @@ def boq_blocks(text):
     out={}; start=0
     for end in BOQ_TOTAL.finditer(text):
         n=len(out)+1; body=text[start:end.start()]
-        candidates=[m for m in START.finditer(body) if int(m[1])==n]
-        if len(candidates)!=1:
-            raise ValueError('BOQ position header not unique: '+str(n))
-        at=candidates[0].start()
+        at=position_header(body,n,'BOQ')
         out[n]=dict(header=body[at:],page=text.count('\f',0,start+at)+1,quantity=str(dec(end[1])))
         start=end.end()
+    reject_unconsumed_positions(text,start,'BOQ')
     return out
 
 
@@ -247,10 +268,12 @@ def compare(ath, boq_text, blind_text, priced_text):
                 if not r['name_print_agreement']:
                     r['identity_review']=True
                 if signature(r)==signature(other) and r['unit']=='%':
-                    r['percentage_arithmetic']=percentage_check(b['rows'],i)
+                    r['percentage_arithmetic']=(
+                        'PERCENTAGE_BASE_INCOMPLETE_REVIEW' if a['notes'] or b['notes']
+                        else percentage_check(b['rows'],i))
         result.append(dict(position=n,ath=expected,boq=boq[n],anchors=anchors,blind=a,priced_reference=dict(page=b['page'],header=b['header'],rows=[{k:v for k,v in r.items() if not k.startswith('_') and k!='raw_line'} for r in b['rows']],notes=b['notes']),issues=issues,status='PRINT_SIGNATURE_AGREEMENT_REVIEW' if not issues else 'PRINT_CONFLICT_REVIEW'))
     rms=[x for r in result for x in r['blind']['rows']]
-    return dict(schema='operis.pdf-rms-reference.v1',positions=result,summary=dict(positions=len(result),signature_agreement=sum(bool(r['blind']['rows']) and 'RMS_SIGNATURE_MISMATCH' not in r['issues'] for r in result),quantity_agreement=sum('QUANTITY_MISMATCH' not in r['issues'] for r in result),blind_rms=len(rms),priced_rms=sum(len(r['priced_reference']['rows']) for r in result),resource_name_agreement=sum(x.get('name_print_agreement',False) for x in rms),expression_status=dict(Counter(x['expression_status'] for x in rms)),percentage_arithmetic=dict(Counter(x.get('percentage_arithmetic','UNPAIRED') for x in rms if x['percentage_review'])),issues=dict(Counter(i for r in result for i in r['issues'])),normative_verified=0,prices_imported=0))
+    return dict(schema='operis.pdf-rms-reference.v1',positions=result,summary=dict(positions=len(result),signature_agreement=sum(bool(r['blind']['rows']) and not {'RMS_SIGNATURE_MISMATCH','UNCLASSIFIED_PRINT_LINES'}.intersection(r['issues']) for r in result),quantity_agreement=sum('QUANTITY_MISMATCH' not in r['issues'] for r in result),blind_rms=len(rms),priced_rms=sum(len(r['priced_reference']['rows']) for r in result),resource_name_agreement=sum(x.get('name_print_agreement',False) for x in rms),expression_status=dict(Counter(x['expression_status'] for x in rms)),percentage_arithmetic=dict(Counter(x.get('percentage_arithmetic','UNPAIRED') for x in rms if x['percentage_review'])),issues=dict(Counter(i for r in result for i in r['issues'])),normative_verified=0,prices_imported=0))
 
 
 def extract(path):
