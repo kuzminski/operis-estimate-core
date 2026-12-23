@@ -57,6 +57,8 @@ def targeted_terms(query, donor):
     """Explicit agent search terms; prefix matching for inflected words, exact digits."""
     if query is None or 'terms' not in query:
         return False
+    if query.get('source_pair_id') is not None and donor['pair_id'] != query['source_pair_id']:
+        return False
     if query.get('unit_raw') is not None and donor['unit_raw'] != query['unit_raw']:
         return False
     words = tokens(donor['description']) | set().union(*(tokens(r['resource_name']) for r in donor['rms']))
@@ -77,11 +79,13 @@ def validate_queries(queries, rows):
     if not isinstance(queries, dict) or set(queries) - {r['position_id'] for r in rows}:
         raise ValueError('Unknown targeted query position')
     for query in queries.values():
-        if not isinstance(query,dict) or set(query)-{'terms','reason','unit_raw','resources'}:
+        if not isinstance(query,dict) or set(query)-{'terms','reason','unit_raw','source_pair_id','resources'}:
             raise ValueError('Invalid targeted query')
         position_query={k:v for k,v in query.items() if k!='resources'}
         if position_query:
-            validate_terms(position_query,{'terms','reason','unit_raw'})
+            validate_terms(position_query,{'terms','reason','unit_raw','source_pair_id'})
+            if 'source_pair_id' in position_query and (not isinstance(position_query['source_pair_id'],str) or not position_query['source_pair_id'].strip()):
+                raise ValueError('Invalid historical source selector')
         elif 'resources' not in query:
             raise ValueError('Empty targeted query')
         if 'resources' in query:
@@ -131,7 +135,38 @@ def resource_candidates(request, usable, limit):
     return dict(query=request,unique_identity_count=len(ordered),
                 matches=[v for _,v in ordered[:limit]])
 
-def packet(db, target, expected_sha, limit=8, queries=None, *, price_archive=None, price_config=None):
+def recipe_summary(matches, donors, target_count, limit=5):
+    """Document-level retrieval aid, never approval or inferred additional scope.
+
+    Each document contributes at most one observation per target position.
+    Report distinct donor positions because correspondences are not one-to-one.
+    """
+    by_source = defaultdict(list)
+    for d in donors:
+        by_source[d['pair_id']].append(d)
+    output = []
+    for pair_id, hits in matches.items():
+        distinct = {h['donor_position'] for h in hits}
+        if len(hits) < 2 or len(distinct) < 2:
+            continue
+        exact = sum(h['evidence'] == 'EXACT_ID_EDITION_UNIT' for h in hits)
+        basis = sum(h['evidence'] == 'EXACT_BASIS_UNIT_REVIEW' for h in hits)
+        unmatched = sorted((d for d in by_source[pair_id] if d['position_id'] not in distinct),
+                           key=lambda d: (d['source_line'], d['position_id']))
+        output.append(dict(source_pair_id=pair_id, source_sha256=by_source[pair_id][0]['source_sha256'],
+            potential_target_matches=len(hits), distinct_donor_positions=len(distinct),
+            exact_identity_matches=exact, exact_basis_unit_matches=basis,
+            matches=hits, unmatched_historical_position_count=len(unmatched),
+            unmatched_historical_positions=[dict(position_id=d['position_id'],
+                description=d['description'],unit_raw=d['unit_raw']) for d in unmatched[:12]]))
+    output.sort(key=lambda d: (-d['potential_target_matches'], -d['exact_identity_matches'],
+        -d['exact_basis_unit_matches'], -d['distinct_donor_positions'], d['source_pair_id']))
+    return dict(schema='operis.donor-recipe-context.v1', state='RETRIEVAL_ONLY_NOT_SCOPE_OR_NORM_APPROVAL',
+        target_positions=target_count, comparable_documents=len(output), documents=output[:limit])
+
+
+def packet(db, target, expected_sha, limit=8, queries=None, *, price_archive=None, price_config=None,
+           recipe_context=False):
     if not 1 <= limit <= 50:
         raise ValueError('limit must be 1..50')
     raw = Path(db).read_bytes()
@@ -189,8 +224,12 @@ def packet(db, target, expected_sha, limit=8, queries=None, *, price_archive=Non
     rows = read_target(data)
     if queries is not None:
         validate_queries(queries,rows)
+    if queries and any(q.get('source_pair_id') is not None and q['source_pair_id'] not in eligible for q in queries.values()):
+        raise ValueError('Historical source selector is not an eligible document')
+    recipe_matches = defaultdict(list)
     for t in rows:
         ranked = []
+        best_by_document = {}
         query=(queries or {}).get(t['position_id'])
         tt = tokens(t['description'])
         for d in usable:
@@ -204,7 +243,24 @@ def packet(db, target, expected_sha, limit=8, queries=None, *, price_archive=Non
                 continue
             tier = 'EXACT_ID_EDITION_UNIT' if exact and edition and unit else 'EXACT_ID_REVIEW' if exact else 'TARGETED_REVIEW' if targeted else 'DESCRIPTION_REVIEW'
             score = (int(exact), int(targeted), int(edition and unit), int(unit), similarity)
+            # Keep document evidence independently of the bounded row shortlist.
+            # Ignore targeted-query rank for the recipe: it is not evidence itself.
+            if recipe_context and unit and (exact or (similarity >= .35 and len(tt & dt) >= 2)):
+                quality = (int(exact and edition), int(exact), similarity)
+                prev = best_by_document.get(d['pair_id'])
+                if prev is None or quality > prev[0] or (quality == prev[0] and d['position_id'] < prev[1]['position_id']):
+                    best_by_document[d['pair_id']] = (quality, d)
+            # Explicitly requested documents can expose review candidates
+            # otherwise lost behind many exact-basis alternatives.
+            if query and query.get('source_pair_id') is not None:
+                score = (int(targeted), *score)
             ranked.append((score, d['pair_id'], d['position_id'], tier, d))
+        for pair_id, (quality, d) in best_by_document.items():
+            evidence = ('EXACT_ID_EDITION_UNIT' if quality[0] else
+                        'EXACT_BASIS_UNIT_REVIEW' if quality[1] else 'SAME_UNIT_LEXICAL_REVIEW')
+            recipe_matches[pair_id].append(dict(target_position=t['position_id'],
+                donor_position=d['position_id'], description=d['description'],
+                unit_raw=d['unit_raw'], evidence=evidence, lexical_similarity=round(quality[2],6)))
         ranked.sort(key=lambda x: (tuple(-v for v in x[0]), x[1], x[2]))
         t['exact_identity_count'] = sum(x[3] == 'EXACT_ID_EDITION_UNIT' for x in ranked)
         t['exact_basis_count'] = sum(x[3] in ('EXACT_ID_EDITION_UNIT','EXACT_ID_REVIEW') for x in ranked)
@@ -219,6 +275,8 @@ def packet(db, target, expected_sha, limit=8, queries=None, *, price_archive=Non
                     missing_with_exact_identity=sum(bool(t['exact_identity_count']) for t in missing),
                     missing_with_any_candidate=sum(bool(t['candidates']) for t in missing)),
                 qualified_norms=0, rows=rows, candidate_limit=limit)
+    if recipe_context:
+        result['recipe_context'] = recipe_summary(recipe_matches, usable, len(rows))
     if queries is not None:
         result['queries'] = queries
     if price_config is not None:
@@ -237,11 +295,12 @@ def main():
     p.add_argument('--sha256', required=True)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--limit', type=int, default=8)
+    p.add_argument('--recipe-context', action='store_true', help='Include document-level historical retrieval hints')
     p.add_argument('--queries', type=Path)
     p.add_argument('--price-archive',type=Path)
     p.add_argument('--price-config',type=Path)
     a = p.parse_args()
-    result = packet(a.db, a.target, a.sha256, a.limit, json.loads(a.queries.read_text(encoding='utf-8-sig')) if a.queries else None,price_archive=a.price_archive,price_config=json.loads(a.price_config.read_text(encoding='utf-8-sig')) if a.price_config else None)
+    result = packet(a.db, a.target, a.sha256, a.limit, json.loads(a.queries.read_text(encoding='utf-8-sig')) if a.queries else None,price_archive=a.price_archive,price_config=json.loads(a.price_config.read_text(encoding='utf-8-sig')) if a.price_config else None,recipe_context=a.recipe_context)
     with a.output.open('x', encoding='utf-8') as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     print(json.dumps(result['summary']))

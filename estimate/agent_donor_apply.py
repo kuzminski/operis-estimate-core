@@ -157,7 +157,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir, *, 
             limit = max(8, max(len(row['candidates']) for row in saved['rows']))
         else:
             limit = saved['candidate_limit']
-        fresh = packet(db,target,expected_sha,limit,saved.get('queries'),price_archive=price_archive,price_config=saved.get('price_resources',{}).get('config'))
+        fresh = packet(db,target,expected_sha,limit,saved.get('queries'),price_archive=price_archive,price_config=saved.get('price_resources',{}).get('config'),recipe_context='recipe_context' in saved)
         if legacy_limit:
             del fresh['candidate_limit']
         require(fresh==saved,'Candidate packet does not match fresh database/target')
