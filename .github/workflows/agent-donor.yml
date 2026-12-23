@@ -6,6 +6,7 @@ on:
       - 'estimate/agent_technology*.py'
       - 'estimate/tests/test_agent_technology*.py'
       - 'estimate/tests/test_agent_donor*.py'
+      - 'tools/norma_bridge/**'
       - '.github/workflows/agent-donor.yml'
   workflow_dispatch:
 permissions:
@@ -22,4 +23,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest -v estimate.tests.test_agent_donor_v2 estimate.tests.test_agent_donor_legacy estimate.tests.test_agent_donor_apply estimate.tests.test_agent_technology_defaults
+      - run: python -m unittest -v estimate.tests.test_agent_donor_v2 estimate.tests.test_agent_donor_legacy estimate.tests.test_agent_donor_apply estimate.tests.test_agent_technology_defaults tools.norma_bridge.test_kst_queue

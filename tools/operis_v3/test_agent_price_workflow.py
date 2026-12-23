@@ -1,5 +1,5 @@
 import unittest
-from agent_price_workflow import validate_profile, packet_from_report, compile_policy, digest
+from agent_price_workflow import validate_profile, packet_from_report, compile_policy, digest, propose
 
 
 def profile():
@@ -53,3 +53,21 @@ class PriceAgentTests(unittest.TestCase):
         self.assertTrue(compile_policy(p,authorization(),c)["choices"]["n"]["offer_unit_vat_kz_verified"])
         c["packet_sha256"]="wrong"
         with self.assertRaises(ValueError):compile_policy(p,authorization(),c)
+
+
+    def test_variant_proposal_is_not_authorization(self):
+        p=packet()
+        m=next(r for r in p["queue"] if r["ref"]=="m")
+        m["status"]="CANDIDATES_REVIEW"
+        m["candidates"]=[
+            dict(locator="s1",table="CM",name="Rura PE PN10 SDR17",price="12",quality="SPECIFICATION_REVIEW"),
+            dict(locator="s2",table="CM",name="Rura PE PN16 SDR11",price="20",quality="SPECIFICATION_REVIEW")]
+        q=propose(p)
+        self.assertEqual(next(r for r in q["rows"] if r["ref"]=="m")["state"],"AMBIGUOUS_VARIANT")
+        q=propose(p,{"m":dict(all_of=["PN10","SDR17"],reason="explicit specification",technology_evidence="synthetic BOQ")})
+        r=next(r for r in q["rows"] if r["ref"]=="m")
+        self.assertEqual(r["proposal"]["locator"],"s1")
+        self.assertTrue(r["proposal"]["requires_source_authorization"])
+        self.assertEqual(q["prices_approved"],0)
+        self.assertIsNone(next(r for r in q["rows"] if r["ref"]=="n")["proposal"])
+        with self.assertRaises(ValueError):propose(p,{"percent":dict(all_of=["x"],reason="x",technology_evidence="x")})

@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from estimate.agent_donor_legacy import normalize, number, fields
+from estimate.agent_donor_legacy import normalize, number, fields, material_identity
 from estimate.agent_donor_v2 import digest, packet
 
 HEADER = re.compile(r'(?m)^\[([^\]\r\n]+)\][ \t]*\r?$')
@@ -135,13 +135,30 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
             c=candidates[0]; o=c['observation']; require(paths[o['source_sha256']],'Original donor not available')
             conversion=choice.get('unit_conversion')
             overrides=choice.get('material_total_overrides',{})
-            require(isinstance(overrides,dict),'Invalid material overrides')
+            exclusions=choice.get('material_exclusions',{})
+            replacements=choice.get('material_replacements',{})
+            require(isinstance(replacements,dict) and isinstance(overrides,dict) and isinstance(exclusions,dict),'Invalid material decisions')
+            require(not replacements or mode=='SCENARIO_ANALOGY','Material replacement requires scenario mode')
+            require(not set(replacements)&set(exclusions),'Cannot replace an excluded material')
+            require(not (set(overrides)&set(exclusions)),'Material cannot be excluded and overridden')
+            require(not exclusions or mode=='SCENARIO_ANALOGY','Material exclusion requires scenario mode')
+            for why in exclusions.values():clean(why)
+            factor=Decimal(1); joint_alias=False; geometry=False
             if t['unit_raw']!=o['unit_raw']:
                 require(mode=='SCENARIO_ANALOGY' and isinstance(conversion,dict),'Unit mismatch requires explicit scenario conversion')
-                require(conversion.get('from')==o['unit_raw'] and conversion.get('to')==t['unit_raw'] and conversion.get('factor')=='1', 'Only explicit 1:1 unit aliases supported')
-                # The only currently calibrated text aliases are the observed joint labels.
-                require((o['unit_raw'],t['unit_raw'])==('złącz.\t000','zlacze\t171'),'Unsupported unit alias')
+                require(conversion.get('from')==o['unit_raw'] and conversion.get('to')==t['unit_raw'],'Unit conversion identity mismatch')
                 clean(conversion['evidence'])
+                pair=(o['unit_raw'],t['unit_raw'])
+                factor=number(conversion['factor'])
+                joint_alias=pair==('złącz.\t000','zlacze\t171') and factor==1
+                geometry=pair==('m3\t060','m\t040') and 0<factor<=1 and conversion.get('kind')=='BEDDING_VOLUME_PER_LENGTH'
+                require(joint_alias or geometry,'Unsupported unit conversion')
+                if geometry:
+                    source=o['description'].casefold(); target_description=t['description'].casefold()
+                    require(('podsyp' in source or 'podłoż' in source) and ('piask' in target_description or 'piasek' in target_description or 'podsyp' in target_description),'Geometry conversion is restricted to bedding')
+                    volume=number(conversion['target_volume_m3']); length=number(pos['fields']['ob'].split('\t')[0])
+                    require(volume==length*factor,'Geometry conversion does not reconcile to target quantity')
+                    clean(conversion['geometry_evidence'])
             else:
                 require(conversion is None,'Unnecessary unit conversion')
             require(not overrides or mode=='SCENARIO_ANALOGY','Material override requires scenario mode')
@@ -149,24 +166,55 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                 require(c['tier']=='EXACT_ID_EDITION_UNIT' and choice.get('scope_complete') is True,'Exact observation requires identity and complete declared scope')
             else:
                 require(isinstance(choice.get('scope_complete'), bool),'Explicit scenario scope required')
-            n=normalize(paths[o['source_sha256']][0],o); q=number(pos['fields']['ob'].split('\t')[0])
+            n=normalize(paths[o['source_sha256']][0],o,fixed_materials=mode=='SCENARIO_ANALOGY'); q=number(pos['fields']['ob'].split('\t')[0])
             resources=n['resources']
-            require(set(overrides)<={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'},'Override is not an absolute material')
-            if conversion is not None:
-                require(set(overrides)=={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'} and bool(overrides), 'Joint alias requires explicit totals for all physical materials')
+            physical={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'}
+            require(set(exclusions)<=physical,'Exclusion is not an absolute material')
+            fixed={r['ref'] for r in resources if 'historical_fixed_total' in r}
+            require(fixed<=set(overrides)|set(exclusions),'Fixed historical materials require explicit new totals or exclusion')
+            removed=[dict(resource=r,reason=exclusions[r['ref']]) for r in resources if r['ref'] in exclusions]
+            resources=[r for r in resources if r['ref'] not in exclusions]
             for res in resources:
+                if res['kind']=='percent':
+                    res['original_base_refs']=list(res['base_refs'])
+                    res['base_refs']=[ref for ref in res['base_refs'] if ref not in exclusions]
+                    require(bool(res['base_refs']),'Cannot leave an empty percentage base')
+            require(bool(resources),'Cannot remove all resources')
+            require(set(overrides)<={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'},'Override is not an absolute material')
+            if joint_alias:
+                require(set(overrides)=={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'} and bool(overrides), 'Joint alias requires explicit totals for all physical materials')
+            require(set(replacements)<={r['ref'] for r in resources if r['type']=='M' and r['kind']=='absolute'},'Replacement is not an absolute material')
+            # Require an explicit target quantity for every replaced material;
+            # a different fitting/diameter may have a different requirement.
+            require(set(replacements)<=set(overrides),'Replacement requires explicit new material total')
+            for res in resources:
+                if res['ref'] in replacements:
+                    replacement=replacements[res['ref']]
+                    clean(replacement['evidence'])
+                    hits=[x['observation'] for x in t['candidates'] if x['observation']['pair_id']==replacement['pair_id'] and x['observation']['position_id']==replacement['donor_position']]
+                    require(len(hits)==1,'Unknown replacement candidate')
+                    other=hits[0]; require(paths[other['source_sha256']],'Original replacement donor not available')
+                    identity=material_identity(paths[other['source_sha256']][0],other,replacement['rms_ref'])
+                    require(identity['unit_raw']==res['unit_raw'],'Replacement unit mismatch')
+                    require((identity['name'],identity['resource_id'])!=(res['name'],res['resource_id']),'Unchanged replacement identity')
+                    res['original_material_identity']={k:res[k] for k in ('name','resource_id','unit_raw')}
+                    res.update(name=identity['name'],resource_id=identity['resource_id'],material_replacement=dict(identity,evidence=replacement['evidence']))
+                if geometry and res['kind']=='absolute' and res['ref'] not in overrides:
+                    require('unit_norm' in res,'Fixed material requires explicit quantity')
+                    res['original_unit_norm']=res['unit_norm']
+                    res['unit_norm']=format(number(res['unit_norm'])*factor,'f')
                 if res['ref'] in overrides:
                     override=overrides[res['ref']]; total=number(override['total'])
                     clean(override['evidence']); require(total>0,'Nonpositive material override')
                     new_norm=total/q
                     require(new_norm*q==total and new_norm.as_tuple().exponent>=-12,'Material total is not representable at supported precision')
-                    res.update(original_unit_norm=res['unit_norm'],unit_norm=str(new_norm),material_override=override)
+                    res.update(original_unit_norm=res.get('unit_norm'),unit_norm=str(new_norm),material_override=override)
             local={}
             for res in resources:
                 link_id+=1; local[res['ref']]=str(link_id)
-            percent_by_member={member:local[res['ref']] for res in n['resources'] if res['kind']=='percent' for member in res['base_refs']}
+            percent_by_member={member:local[res['ref']] for res in resources if res['kind']=='percent' for member in res['base_refs']}
             lines=[]
-            for res in n['resources']:
+            for res in resources:
                 pct=res['kind']=='percent'; typ='M\t1' if pct else res['type']+'\t0'
                 # wf=4 names and codes lack the final empty field seen in wf=5.
                 name=res['name']; rid=res['resource_id']; unit=res['unit_raw']
@@ -180,7 +228,7 @@ def apply(db, target, expected_sha, packet_path, decisions_path, source_dir):
                 if pct: lines+=['op=M\t0']
                 lines+=['wa=0','wb=0','il='+fmt(amount),'uw=','kj=0','ij='+('0\t0' if pct else value+'\t'+value),'']
             additions[ident]='\r\n'.join(lines)+'\r\n'
-            trace.append(dict(position_id=ident,mode=mode,scope_complete=choice['scope_complete'],reason=reason,scope_evidence=evidence,review_note=caveat,source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],resource_count=len(n['resources']),source_basis=n['source_basis'],target_basis=pos['fields']['pd'],resources=resources,unit_conversion=conversion))
+            trace.append(dict(position_id=ident,mode=mode,scope_complete=choice['scope_complete'],reason=reason,scope_evidence=evidence,review_note=caveat,source_sha256=o['source_sha256'],pair_id=o['pair_id'],donor_position=o['position_id'],resource_count=len(resources),excluded_materials=removed,source_basis=n['source_basis'],target_basis=pos['fields']['pd'],resources=resources,unit_conversion=conversion))
         master_lines=[]
         for ref,(typ,name,rid,unit) in new_masters.items():
             master_lines+=['[RMS ZEST '+ref+']','ty='+typ,'na='+name,'id='+rid,'jm='+unit,'ce=0\t\t\t\t\t0\t\t','cw=0\tPLN\t0','wa=0','il='+fmt(totals[ref]),'']

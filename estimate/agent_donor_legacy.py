@@ -51,7 +51,7 @@ def source_position(data, position_id):
     return (*matches[0], masters)
 
 
-def normalize(source, observation):
+def normalize(source, observation, *, fixed_materials=False):
     data = Path(source).read_bytes()
     if digest(data) != observation['source_sha256']:
         raise ValueError('Original ATH SHA mismatch')
@@ -82,17 +82,25 @@ def normalize(source, observation):
             if (m.get('ty'), m.get('na'), m.get('id'), m.get('jm')) != (observed['type'], observed['resource_name'], observed['resource_id'], observed['resource_unit']):
                 raise ValueError('Database/source master mismatch')
             nz = raw['nz'].split('\t')
-            if len(nz) != 3 or number(nz[0]) != number(nz[2]) or number(nz[1]) != 0:
+            if len(nz) != 3 or number(nz[0]) != number(nz[2]):
                 raise ValueError('Nonneutral or formula norm')
-            n = number(nz[2]); amount = number(raw['il'])
+            n = number(nz[2]); amount = number(raw['il']); flag=number(nz[1])
             typ = m['ty']; unit = m['jm']
+            fixed = flag == 1 and fixed_materials and typ == 'M' and not unit.startswith('%\t')
+            if flag != 0 and not fixed:
+                raise ValueError('Nonneutral or formula norm')
             item = dict(ref=ref, type=typ, name=m['na'], resource_id=m['id'], unit_raw=unit, unit_norm=str(n))
             if typ in ('R','M','S') and not unit.startswith('%\t') and raw.get('np') == '1' and not raw.get('op'):
                 # Legacy exports may round displayed absolute amounts. Never copy them.
                 tolerance = min(Decimal('.005'), Decimal('.5') * Decimal(10) ** amount.as_tuple().exponent)
-                if abs(q*n - amount) > tolerance:
+                if abs((n if fixed else q*n) - amount) > tolerance:
                     raise ValueError('Source quantity times norm does not reconcile')
                 item['kind'] = 'absolute'
+                if fixed:
+                    # An absolute material count in a compound historic operation
+                    # is not a transferable unit norm. Require new BOQ totals.
+                    item.pop('unit_norm')
+                    item['historical_fixed_total'] = str(n)
                 if typ == 'M':
                     monetary[ref] = number(raw['wa'])
             elif typ == 'M\t1' and unit.startswith('%\t') and raw.get('np') == '0' and raw.get('op') == 'M':
@@ -108,9 +116,44 @@ def normalize(source, observation):
             if expected <= 0 or abs(expected-amount) > Decimal('.01') or abs(expected-value) > Decimal('.01'):
                 raise ValueError('Historical percentage base does not reconcile')
             item['base_refs'] = list(monetary)
-    return dict(status='OBSERVED_NEUTRAL_LEGACY_PATTERN_NOT_APPROVED', source_sha256=observation['source_sha256'],
+    status = ('OBSERVED_FIXED_MATERIAL_SCENARIO_NOT_APPROVED'
+              if any('historical_fixed_total' in r for r in result)
+              else 'OBSERVED_NEUTRAL_LEGACY_PATTERN_NOT_APPROVED')
+    return dict(status=status, source_sha256=observation['source_sha256'],
                 source_position=observation['position_id'], source_basis=pd, source_unit=pos['jm'],
                 source_description=pos['na'], resources=result, prices_included=False)
+
+
+def material_identity(source, observation, ref):
+    """Verify an observed physical material identity only, not its norm.
+    
+    Historical modifiers and fixed amounts are deliberately irrelevant to
+    this identity-only lookup. The original source, position and exact
+    linked master must still agree with the database observation.
+    """
+    data = Path(source).read_bytes()
+    if digest(data) != observation['source_sha256']:
+        raise ValueError('Original ATH SHA mismatch')
+    pos, links, masters = source_position(data, observation['position_id'])
+    pd = pos.get('pd', '').split('\t')
+    if (len(pd) != 7 or key(dict(catalog_type=pd[1], catalog_no=pd[3], position_no=pd[4])) != key(observation)
+        or pd[0] != observation['publisher'] or pos.get('jm') != observation['unit_raw']
+        or pos.get('na') != observation['description'] or pos.get('ob') != observation['quantity']):
+        raise ValueError('Database/source position mismatch')
+    linked=[raw for k,raw in links if k==ref]
+    observed=[r for r in observation['rms'] if r['rms_ref']==ref]
+    if len(linked)!=1 or len(observed)!=1 or ref not in masters:
+        raise ValueError('Unique linked material identity required')
+    m=masters[ref]; o=observed[0]
+    if m.get('ty')!='M' or m.get('jm','').startswith('%\t'):
+        raise ValueError('Replacement must be a physical material')
+    if (m.get('ty'),m.get('na'),m.get('id'),m.get('jm')) != (o['type'],o['resource_name'],o['resource_id'],o['resource_unit']):
+        raise ValueError('Database/source master mismatch')
+    raw=linked[0]
+    if (raw.get('nz'),raw.get('np'),raw.get('il')) != (o['norm_nz'],o['np'],o['amount_il']):
+        raise ValueError('Database/source link mismatch')
+    return dict(name=m['na'],resource_id=m['id'],unit_raw=m['jm'],source_sha256=observation['source_sha256'],
+                pair_id=observation['pair_id'],source_position=observation['position_id'],rms_ref=ref)
 
 
 def main():

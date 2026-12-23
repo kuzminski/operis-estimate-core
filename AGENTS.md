@@ -43,6 +43,11 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    draft. Use explicit variant choices and keep the provenance report. Do not
    label this as native restoration or an approved catalogue norm. See
    docs/AGENT_DONOR_V2.md and docs/AGENT_TECHNOLOGY_DEFAULTS.md.
+   For compound fixed-count material variants, independently verified
+   cross-donor substitutions and geometry-bound bedding conversions, use
+   docs/AGENT_VARIANTS_AND_KST_BRIDGE.md. Never scale old fixed totals.
+   Use the isolated KST acquisition queue and hardened V1 converter only
+   in a licensed dedicated Windows session; do not attach existing Norma.
 4. For prices, prefer the user-supplied licensed RMS price source. Read legacy
    SEKOCENBUD DBF via `tools/operis_v3/legacy_dbf_prices.py` (see
    docs/AGENT_AUTONOMY.md). Prefer the unified price packet and explicit
@@ -52,6 +57,8 @@ workflow, not Django, CSV, full-work prices, or individual RMS synthesis.
    purchase costs already included if adding Kz separately. Do not use
    one uniform material/sprzet rate unless user explicitly requests a
    technical scenario. Do not assert historical prices are today's prices.
+   Use the optional propose command to narrow candidates via explicit
+   technology rules. A unique candidate within the packet is not approval.
    Missing or conflicting resource prices require an exception or a
    documented supplier quote, not an implicit zero or fabricated price.
 5. After apply-donors, run price-packet and resolve-prices against the active
